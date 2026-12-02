@@ -234,6 +234,55 @@ void PluginInstaller::runDownload()
 {
     Job job = m_jobs.value(m_activeId);
 
+    // 内置/本地来源（qrc:、file:）：不经过网络，但**仍然**走
+    // 校验 → 解压 → 校验清单 → 提交 的同一套流程，区别只在"字节从哪来"。
+    const QString scheme = job.url.scheme().toLower();
+    if (scheme == QLatin1String("qrc") || scheme == QLatin1String("file")) {
+        job.tempDir = m_registry->tmpDir() + QLatin1Char('/') + job.requestId;
+        if (!QDir().mkpath(job.tempDir)) {
+            fail(QStringLiteral("permission"),
+                 QStringLiteral("无法创建临时目录：%1").arg(job.tempDir));
+            return;
+        }
+
+        job.zipPath = job.tempDir + QStringLiteral("/package.zip");
+
+        const QString sourcePath = (scheme == QLatin1String("qrc"))
+            ? QLatin1Char(':') + job.url.path()
+            : job.url.toLocalFile();
+
+        if (!QFile::exists(sourcePath)) {
+            fail(QStringLiteral("not-found"),
+                 QStringLiteral("内置包不存在：%1").arg(sourcePath));
+            return;
+        }
+
+        QFile::remove(job.zipPath);
+        if (!QFile::copy(sourcePath, job.zipPath)) {
+            fail(QStringLiteral("permission"),
+                 QStringLiteral("无法复制内置包：%1").arg(sourcePath));
+            return;
+        }
+
+        {
+            auto it = m_jobs.find(m_activeId);
+            if (it == m_jobs.end())
+                return;
+            it->zipPath  = job.zipPath;
+            it->tempDir  = job.tempDir;
+            it->reply    = nullptr;          // 本地来源没有 QNetworkReply
+            it->received = QFileInfo(job.zipPath).size();
+        }
+
+        emitLog(QStringLiteral("从内置包读取，%1 字节").arg(QFileInfo(job.zipPath).size()));
+        emit progress(m_activeId, Stage::Downloading,
+                      percentFor(Stage::Extracting) - 1, stageText(Stage::Downloading));
+
+        // 与网络下载共用同一段"下载之后"的逻辑（大小/哈希/进入解压）。
+        onDownloadFinished();
+        return;
+    }
+
     if (!m_nam)
         m_nam = new QNetworkAccessManager(this);
 
@@ -325,15 +374,22 @@ void PluginInstaller::onDownloadFinished()
         return;
 
     QNetworkReply *reply = it->reply;
-    if (!reply)
-        return;
 
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const auto netError = reply->error();
-    const QString netErrorText = reply->errorString();
+    // 本地来源（qrc:/file:）没有 reply：跳过 HTTP 状态检查，其余（大小/哈希）一视同仁。
+    const bool localSource = (reply == nullptr);
 
-    it->reply = nullptr;
-    reply->deleteLater();
+    int status = 0;
+    QNetworkReply::NetworkError netError = QNetworkReply::NoError;
+    QString netErrorText;
+
+    if (!localSource) {
+        status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        netError = reply->error();
+        netErrorText = reply->errorString();
+
+        it->reply = nullptr;
+        reply->deleteLater();
+    }
 
     // A cancel aborts the reply, which surfaces as OperationCanceledError.
     if (it->cancelled) {
@@ -347,22 +403,24 @@ void PluginInstaller::onDownloadFinished()
         return;
     }
 
-    // HTTP status is checked *before* the network error: Qt maps 4xx/5xx onto
-    // QNetworkReply errors, so testing the error first would report a useless
-    // "network" failure for a plain 404.
-    if (status >= 400) {
-        fail(QStringLiteral("http-status"), QStringLiteral("下载失败（HTTP %1）").arg(status));
-        return;
-    }
+    if (!localSource) {
+        // HTTP status is checked *before* the network error: Qt maps 4xx/5xx onto
+        // QNetworkReply errors, so testing the error first would report a useless
+        // "network" failure for a plain 404.
+        if (status >= 400) {
+            fail(QStringLiteral("http-status"), QStringLiteral("下载失败（HTTP %1）").arg(status));
+            return;
+        }
 
-    if (netError != QNetworkReply::NoError) {
-        fail(QStringLiteral("network"), QStringLiteral("下载失败：%1").arg(netErrorText));
-        return;
-    }
+        if (netError != QNetworkReply::NoError) {
+            fail(QStringLiteral("network"), QStringLiteral("下载失败：%1").arg(netErrorText));
+            return;
+        }
 
-    if (status != 0 && (status < 200 || status >= 300)) {
-        fail(QStringLiteral("http-status"), QStringLiteral("下载失败（HTTP %1）").arg(status));
-        return;
+        if (status != 0 && (status < 200 || status >= 300)) {
+            fail(QStringLiteral("http-status"), QStringLiteral("下载失败（HTTP %1）").arg(status));
+            return;
+        }
     }
 
     const QFileInfo info(it->zipPath);

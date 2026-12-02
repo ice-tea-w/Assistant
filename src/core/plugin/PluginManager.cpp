@@ -255,6 +255,12 @@ void PluginManager::requestInstall(const QString &id)
         if (entry.id != id)
             continue;
 
+        if (entry.placeholder) {
+            emit toast(QStringLiteral("error"),
+                       QStringLiteral("这是示例条目，没有可安装的包"));
+            return;
+        }
+
         if (entry.latest.url.isEmpty()) {
             emit toast(QStringLiteral("error"),
                        QStringLiteral("索引里没有这个插件的下载地址"));
@@ -697,13 +703,14 @@ QVariantList PluginManager::rowsFrom(const QStringList &ids) const
 
         // 更新检测：市场里有比已装版本更高的发行版吗？
         //
-        // 只在**非 seed** 时做：seed 是编译进程序的示例数据，拿它去和已装版本比
-        // 会凭空冒出"更新"，比不提示更糟。
+        // 内置索引也算：随安装包提供的插件是**真包**（qrc + sha256），有版本升级
+        // 就该能提示。只有占位条目（example.com / 全 0 校验值）不参与 —— 点它
+        // 是装不上的，提示"更新"只会误导。
         QString latestVersion;
         bool hasUpdate = false;
-        if (m_catalog && !m_catalog->isSeedData()) {
+        if (m_catalog) {
             for (const MarketEntry &candidate : m_catalog->entries()) {
-                if (candidate.id != id)
+                if (candidate.id != id || candidate.placeholder)
                     continue;
                 latestVersion = candidate.latest.version;
                 break;
@@ -794,9 +801,9 @@ QVariantList PluginManager::availableRows() const
         row.insert(QStringLiteral("changelog"), entry.latest.changelog);
         row.insert(QStringLiteral("downloads"), static_cast<qlonglong>(entry.downloads));
 
-        // 内置示例数据标记：QML 据此把安装按钮置灰并说明原因，
-        // 而不是让用户点下去得到一句"连接被拒绝"。
-        row.insert(QStringLiteral("demo"), m_catalog->isSeedData());
+        // 占位条目（example.com / 全 0 校验值）才置灰；随安装包内置的真包
+        // 走 qrc: 安装，按钮必须是可点的。
+        row.insert(QStringLiteral("demo"), entry.placeholder);
 
         // State for a not-installed entry. "incompatible" is decided from the
         // index-side minAppVersion so we can grey the button without downloading.
@@ -945,6 +952,11 @@ QObject *PluginManager::acquirePage(const QString &key)
 bool PluginManager::isOffline() const
 {
     return m_catalog ? m_catalog->isOffline() : false;
+}
+
+bool PluginManager::isBuiltIn() const
+{
+    return m_catalog ? m_catalog->isSeedData() : false;
 }
 
 QString PluginManager::fetchedAtText() const

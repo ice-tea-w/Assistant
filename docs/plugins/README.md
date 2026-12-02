@@ -561,6 +561,7 @@ Rectangle {
 | **生成骨架** | `tools/plugin-new.ps1` | `-Id com.me.hello -Name "Hello"` → 出清单 + 入口 + 页面 + README |
 | **打包 + 算摘要** | `tools/plugin-pack.ps1` | 校验清单 → 打 zip（根目录是 `plugin.json`）→ 输出 sha256 与市场索引条目 |
 | **本地市场演示** | `tools/demo-market.ps1` | 一条命令起本地市场（打包 1.0.0/1.1.0 + 生成索引 + 静态 HTTP），配合 `演示与展示.md` |
+| **内置市场打包** | `tools/market-build.ps1` | 打 zip + 算 sha256 + 重写 `seed-index.json` + 登记 `resources.qrc`（§12.1） |
 | **API 金丝雀** | `tests/fixtures/plugin-full/` | 用到 `host` **每一个**属性与方法；改 `PluginHost` 时它会变红 |
 
 两个脚本在本机默认被执行策略挡住，用这个方式跑：
@@ -577,47 +578,45 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\plugin-pack.ps1 -Plu
 
 ---
 
-## 12. 发布到市场（当前还不存在）
+## 12. 市场：内置四款插件
 
-宿主这边的协议已经定了：一个静态 `index.json` + 一堆 zip。但**公共索引还没有**，默认用的是编译进程序的示例数据（界面上标着"示例数据 · 安装功能尚未接入真实市场"）。
+宿主内置了一个**可用**的市场，随安装包提供四个真插件。它们不是"示例数据"——是打好的 zip + sha256，走的是和在线安装**完全同一条**链路：
 
-自己测的时候可以指向本地索引：
+```
+点安装 → 复制包（qrc:）→ sha256 校验 → 解压（zip-slip 防护）
+        → 校验清单 → 提交到 plugins/<id>/ → 启用 → 页面进导航
+```
+
+| 插件 | 分类 | 说明 | 演示的接口 |
+|---|---|---|---|
+| 文本工具 `com.assistant.texttools` | 工具/文本 | 大小写、去首尾空白、去重行、行反转、字数统计 | 页面 + `commands` 扩展点 |
+| 颜色工具 `com.assistant.colortools` | 工具/设计 | HEX↔RGB、滑块、随机色、复制 | **服务注入**（`clipboard`）+ `host.setting` |
+| 单位换算 `com.assistant.units` | 工具/换算 | 长度/重量/温度/数据量互转 | 页面 + `host.setting` |
+| 番茄钟 `com.assistant.pomodoro` | 效率 | 专注计时、结束提醒、记住时长 | **`onDispose` 可回收生命周期**（Timer 自己清） |
+
+想停掉：插件市场 → 该插件 → 关开关（卸载也行；内置包可卸载，和在线安装一致）。
+
+### 12.1 重新生成（改了插件之后必须跑）
 
 ```powershell
-$env:ASSISTANT_MARKET_URL = "http://127.0.0.1:8000/index.json"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\market-build.ps1
 ```
 
-索引条目形如：
+它做四件事：把 `examples/<plugin>` 打成 `resources/market/plugins/<id>-<version>.zip`、算 sha256/size、重写 `resources/market/seed-index.json`（`url` 用 `qrc:/market/plugins/...`）、在 `resources.qrc` 的标记之间登记 zip。之后重新 configure + build。
 
-```json
-{
-  "schemaVersion": 1,
-  "generatedAt": "2026-11-01T00:00:00Z",
-  "plugins": [
-    {
-      "id": "com.example.hello",
-      "name": "Hello",
-      "summary": "一句话介绍",
-      "description": "长描述（Markdown，暂未渲染）",
-      "author": "your-name",
-      "categories": ["工具"],
-      "tags": ["官方"],
-      "icon": "🌤",
-      "latest": {
-        "version": "1.0.0",
-        "url": "https://example.com/hello-1.0.0.zip",
-        "sha256": "<64 位小写十六进制>",
-        "size": 12345,
-        "minAppVersion": "0.3.0",
-        "changelog": "首个版本"
-      },
-      "updatedAt": "2026-11-01T00:00:00Z"
-    }
-  ]
-}
+> 改了插件内容却没重跑脚本 → sha256 对不上 → 安装会被 `checksum` 拒绝。这不是 bug，是校验在起作用。
+
+### 12.2 想接在线市场
+
+协议一样，只是把 `url` 换成 `https://` 并挂到任意静态托管：
+
+```powershell
+$env:ASSISTANT_MARKET_URL = "https://你的域名/index.json"
 ```
 
-公开发布渠道确定后会更新这一节。
+条目格式不变（`schemaVersion` / `plugins[]` / `latest{version,url,sha256,size,minAppVersion}`）。`url` 指向 example.com 或 sha256 全 0 的条目会被当成**占位条目**，界面显示「未接入」并禁用安装按钮。
+
+本地起一个真 HTTP 市场做演示仍可用 `tools/demo-market.ps1`。
 
 ---
 

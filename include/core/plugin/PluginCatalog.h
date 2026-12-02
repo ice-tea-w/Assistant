@@ -36,6 +36,12 @@ struct MarketEntry
 
     qint64    downloads = 0;
     QDateTime updatedAt;
+
+    /// True when this entry is a display placeholder rather than an installable
+    /// package (example.com URL or an all-zero sha256). The UI shows 「未接入」
+    /// and disables install; real entries — including ones shipped inside the app
+    /// with a `qrc:` URL — are installable.
+    bool placeholder = false;
 };
 
 /// The "where do plugins come from" side of the subsystem.

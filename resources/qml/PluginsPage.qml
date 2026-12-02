@@ -113,6 +113,7 @@ Rectangle {
     readonly property var installedRows: api ? (api.installedList || []) : []
     readonly property var availableRows: api ? (api.availableList || []) : []
     readonly property bool isOffline: api ? (api.isOffline || false) : false
+    readonly property bool builtIn: api ? (api.builtIn === true) : false
     readonly property string fetchedText: api ? (api.fetchedAtText || "") : ""
     readonly property var categoryList: {
         var base = ["全部"]
@@ -435,7 +436,9 @@ Rectangle {
             }
         }
 
-        // ══════════ 底部离线提示 ══════════
+        // ══════════ 底部市场来源提示 ══════════
+        // 内置索引 ≠ 网络失败后的缓存。前者是随安装包提供的真包（qrc + sha256），
+        // 说成"离线缓存"会让用户以为下载失败过。
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? 28 : 0
@@ -444,7 +447,9 @@ Rectangle {
             Layout.bottomMargin: visible ? 12 : 0
             radius: Style.radiusControl
             visible: page.isOffline && fetchedText !== ""
-            color: Style.alpha(Style.warning, 0.12)
+            color: page.builtIn
+                   ? Style.alpha(Style.accent, 0.10)
+                   : Style.alpha(Style.warning, 0.12)
 
             Text {
                 anchors.fill: parent
@@ -452,8 +457,10 @@ Rectangle {
                 anchors.rightMargin: 10
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
-                text: "离线：显示的是 " + page.fetchedText + " 的缓存内容"
-                color: Style.warning
+                text: page.builtIn
+                      ? "内置插件：随安装包提供，安装与在线市场走同一条链路（校验 / 解压 / 启用）"
+                      : ("离线：显示的是 " + page.fetchedText + " 的缓存内容")
+                color: page.builtIn ? page.accentColor : Style.warning
                 font.pixelSize: 10
                 font.family: Style.fontFamily
             }

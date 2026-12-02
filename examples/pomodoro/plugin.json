@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "id": "com.assistant.pomodoro",
+  "name": "番茄钟",
+  "version": "1.0.0",
+  "description": "25 分钟专注计时，结束提醒；页面关掉也记得上次设置",
+  "author": "AssistantTeam",
+  "license": "MIT",
+  "icon": "🍅",
+  "runtime": "qml",
+  "engines": { "assistant": ">=0.3.0", "api": ">=2.0.0" },
+  "main": "main.qml",
+  "permissions": [],
+  "inject": ["settings", "notify"],
+  "contributes": {
+    "pages": [
+      { "id": "pomodoro", "title": "番茄钟", "icon": "🍅", "source": "Page.qml" }
+    ]
+  }
+}

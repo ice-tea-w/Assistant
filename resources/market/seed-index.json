@@ -1,95 +1,130 @@
 {
-  "schemaVersion": 1,
-  "generatedAt": "2026-10-29T00:00:00Z",
-  "appMinVersion": "0.3.0",
-  "plugins": [
-    {
-      "id": "com.assistant.weather",
-      "name": "天气",
-      "summary": "输入 w 城市 查看天气",
-      "description": "在搜索框输入 `w 北京`，直接看到当前天气与未来三天预报。数据来自公开天气接口，国内城市优先。",
-      "author": "AssistantTeam",
-      "categories": ["搜索", "网络"],
-      "tags": ["官方"],
-      "icon": "🌤",
-      "screenshots": [],
-      "latest": {
-        "version": "1.2.0",
-        "url": "https://example.com/plugins/com.assistant.weather-1.2.0.zip",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-        "size": 48213,
-        "minAppVersion": "0.3.0",
-        "changelog": "修复城市名含空格时解析失败"
-      },
-      "versions": [],
-      "downloads": 128,
-      "updatedAt": "2026-10-20T12:00:00Z"
-    },
-    {
-      "id": "com.assistant.translate",
-      "name": "翻译",
-      "summary": "选中文本按 Ctrl+Shift+T 翻译",
-      "description": "读取剪贴板或选中文本，在中英之间互译。支持划词翻译，结果直接以 toast 呈现，不打断当前操作。",
-      "author": "AssistantTeam",
-      "categories": ["工具", "网络"],
-      "tags": ["官方"],
-      "icon": "🔤",
-      "screenshots": [],
-      "latest": {
-        "version": "1.0.0",
-        "url": "https://example.com/plugins/com.assistant.translate-1.0.0.zip",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-        "size": 39120,
-        "minAppVersion": "0.3.0",
-        "changelog": "首个版本"
-      },
-      "versions": [],
-      "downloads": 96,
-      "updatedAt": "2026-10-15T09:30:00Z"
-    },
-    {
-      "id": "com.assistant.theme",
-      "name": "主题包",
-      "summary": "三套配色，随系统深浅切换",
-      "description": "内置三套配色方案：晨雾、墨黑、暖沙。跟随系统深浅色自动切换，也可以手动锁定。只影响插件页面，不动宿主配色。",
-      "author": "AssistantTeam",
-      "categories": ["界面"],
-      "tags": ["官方"],
-      "icon": "🎨",
-      "screenshots": [],
-      "latest": {
-        "version": "1.0.0",
-        "url": "https://example.com/plugins/com.assistant.theme-1.0.0.zip",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-        "size": 20480,
-        "minAppVersion": "0.3.0",
-        "changelog": "首个版本"
-      },
-      "versions": [],
-      "downloads": 41,
-      "updatedAt": "2026-10-10T18:00:00Z"
-    },
-    {
-      "id": "com.assistant.snippets",
-      "name": "代码片段",
-      "summary": "常用命令一键填充",
-      "description": "把高频命令存成片段，输入关键词直接填充到剪贴板。适合记不住长参数的命令行场景。",
-      "author": "AssistantTeam",
-      "categories": ["工具"],
-      "tags": ["实验"],
-      "icon": "⌨",
-      "screenshots": [],
-      "latest": {
-        "version": "0.9.0",
-        "url": "https://example.com/plugins/com.assistant.snippets-0.9.0.zip",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-        "size": 31744,
-        "minAppVersion": "0.3.0",
-        "changelog": "支持占位符占位"
-      },
-      "versions": [],
-      "downloads": 17,
-      "updatedAt": "2026-10-05T10:00:00Z"
-    }
-  ]
+    "schemaVersion":  1,
+    "generatedAt":  "2026-12-02T10:36:34Z",
+    "appMinVersion":  "0.3.0",
+    "plugins":  [
+                    {
+                        "id":  "com.assistant.texttools",
+                        "name":  "文本工具",
+                        "summary":  "大小写转换 / 去空行去重 / 行数字数统计，纯本地、不要网络",
+                        "description":  "大小写转换 / 去空行去重 / 行数字数统计，纯本地、不要网络",
+                        "author":  "AssistantTeam",
+                        "categories":  [
+                                           "工具",
+                                           "文本"
+                                       ],
+                        "tags":  [
+                                     "内置"
+                                 ],
+                        "icon":  "🔤",
+                        "screenshots":  [
+
+                                        ],
+                        "latest":  {
+                                       "version":  "1.1.0",
+                                       "url":  "qrc:/market/plugins/com.assistant.texttools-1.1.0.zip",
+                                       "sha256":  "e65055d85631f692dfd8d55addc0cb74de4a4be0a3060787ffad40157fe5bef5",
+                                       "size":  4407,
+                                       "minAppVersion":  ">=0.3.0",
+                                       "changelog":  "需要插件 API >=2.0.0"
+                                   },
+                        "versions":  [
+
+                                     ],
+                        "downloads":  0,
+                        "updatedAt":  "2026-12-02T10:36:33Z"
+                    },
+                    {
+                        "id":  "com.assistant.colortools",
+                        "name":  "颜色工具",
+                        "summary":  "HEX ↔ RGB 互转、取色块、一键复制，纯本地",
+                        "description":  "HEX ↔ RGB 互转、取色块、一键复制，纯本地",
+                        "author":  "AssistantTeam",
+                        "categories":  [
+                                           "工具",
+                                           "设计"
+                                       ],
+                        "tags":  [
+                                     "内置"
+                                 ],
+                        "icon":  "🎨",
+                        "screenshots":  [
+
+                                        ],
+                        "latest":  {
+                                       "version":  "1.0.0",
+                                       "url":  "qrc:/market/plugins/com.assistant.colortools-1.0.0.zip",
+                                       "sha256":  "620a7f789e646b5cb2ef55c5d8914ef7a3e0d00623792b3aa251eb5fcd96423c",
+                                       "size":  3926,
+                                       "minAppVersion":  ">=0.3.0",
+                                       "changelog":  "需要插件 API >=2.0.0"
+                                   },
+                        "versions":  [
+
+                                     ],
+                        "downloads":  0,
+                        "updatedAt":  "2026-12-02T10:36:33Z"
+                    },
+                    {
+                        "id":  "com.assistant.units",
+                        "name":  "单位换算",
+                        "summary":  "长度 / 重量 / 温度 / 数据量互转，纯本地",
+                        "description":  "长度 / 重量 / 温度 / 数据量互转，纯本地",
+                        "author":  "AssistantTeam",
+                        "categories":  [
+                                           "工具",
+                                           "换算"
+                                       ],
+                        "tags":  [
+                                     "内置"
+                                 ],
+                        "icon":  "📐",
+                        "screenshots":  [
+
+                                        ],
+                        "latest":  {
+                                       "version":  "1.0.0",
+                                       "url":  "qrc:/market/plugins/com.assistant.units-1.0.0.zip",
+                                       "sha256":  "e1386d256c1018a28033ed56a7c86e653965b88356df261a388d96368a06e62c",
+                                       "size":  3141,
+                                       "minAppVersion":  ">=0.3.0",
+                                       "changelog":  "需要插件 API >=1.0.0"
+                                   },
+                        "versions":  [
+
+                                     ],
+                        "downloads":  0,
+                        "updatedAt":  "2026-12-02T10:36:33Z"
+                    },
+                    {
+                        "id":  "com.assistant.pomodoro",
+                        "name":  "番茄钟",
+                        "summary":  "25 分钟专注计时，结束提醒；页面关掉也记得上次设置",
+                        "description":  "25 分钟专注计时，结束提醒；页面关掉也记得上次设置",
+                        "author":  "AssistantTeam",
+                        "categories":  [
+                                           "效率"
+                                       ],
+                        "tags":  [
+                                     "内置"
+                                 ],
+                        "icon":  "🍅",
+                        "screenshots":  [
+
+                                        ],
+                        "latest":  {
+                                       "version":  "1.0.0",
+                                       "url":  "qrc:/market/plugins/com.assistant.pomodoro-1.0.0.zip",
+                                       "sha256":  "80eae14f10300d53a17ae2923c44b07ac66b2f80950cb81acd2233769120e3a7",
+                                       "size":  3005,
+                                       "minAppVersion":  ">=0.3.0",
+                                       "changelog":  "需要插件 API >=2.0.0"
+                                   },
+                        "versions":  [
+
+                                     ],
+                        "downloads":  0,
+                        "updatedAt":  "2026-12-02T10:36:34Z"
+                    }
+                ]
 }

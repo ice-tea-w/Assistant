@@ -289,6 +289,19 @@ bool PluginCatalog::parseInto(const QByteArray &raw, QList<MarketEntry> *out,
             continue;
         }
 
+        // “占位条目”：下载地址是 example.com 或校验值是全 0 —— 这类条目是写来撑界面的，
+        // 点了也装不上，UI 必须显示「未接入」而不是给一个会失败的安装按钮。
+        // 判断放在这里（而不是“整个 seed 都算占位”），这样内置的真包也能进同一个索引。
+        {
+            const QString url = entry.latest.url;
+            const QString sha = entry.latest.sha256;
+            const bool placeholderUrl = url.isEmpty()
+                || url.startsWith(QStringLiteral("https://example.com/"))
+                || url.startsWith(QStringLiteral("http://example.com/"));
+            const bool zeroSha = !sha.isEmpty() && sha.count(QLatin1Char('0')) == sha.size();
+            entry.placeholder = placeholderUrl || zeroSha;
+        }
+
         if (item.contains("downloads") && item.at("downloads").is_number_integer())
             entry.downloads = item.at("downloads").get<qint64>();
 

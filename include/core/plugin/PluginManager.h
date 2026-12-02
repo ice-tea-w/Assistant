@@ -83,6 +83,11 @@ public:
     QObject *acquirePage(const QString &key);
 
     bool isOffline() const;
+
+    /// True when the catalog is the built-in index (no market URL configured).
+    /// The UI uses it to say 「内置插件」 instead of 「离线缓存」 — same bytes, but
+    /// "offline cache" would imply a failed network fetch that never happened.
+    bool isBuiltIn() const;
     QString fetchedAtText() const;
 
     /// Distinct categories across market entries, for the filter chips.

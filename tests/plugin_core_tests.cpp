@@ -2612,22 +2612,30 @@ void testCatalogSeed()
     CHECK(entries.size() == 4);
 
     if (entries.size() == 4) {
-        // 按 seed 里的顺序
-        CHECK(entries.at(0).id == QStringLiteral("com.assistant.weather"));
-        CHECK(entries.at(0).name == QStringLiteral("天气"));
-        CHECK(entries.at(0).latest.version == QStringLiteral("1.2.0"));
+        // 顺序 = market-build.ps1 的清单顺序
+        CHECK(entries.at(0).id == QStringLiteral("com.assistant.texttools"));
+        CHECK(entries.at(0).name == QStringLiteral("文本工具"));
+        CHECK(entries.at(0).latest.version == QStringLiteral("1.1.0"));
         CHECK(!entries.at(0).summary.isEmpty());
-        CHECK(entries.at(0).categories.contains(QStringLiteral("搜索")));
-        CHECK(entries.at(0).tags.contains(QStringLiteral("官方")));
+        CHECK(entries.at(0).categories.contains(QStringLiteral("工具")));
+        CHECK(entries.at(0).tags.contains(QStringLiteral("内置")));
+
+        // 内置包：qrc 地址 + 真校验值 + 真大小 => 不是占位条目
+        for (const MarketEntry &e : entries) {
+            CHECK(!e.placeholder);
+            CHECK(e.latest.url.startsWith(QStringLiteral("qrc:/market/plugins/")));
+            CHECK(e.latest.sha256.size() == 64);
+            CHECK(e.latest.size > 0);
+        }
     }
 
     // 分类由索引聚合而来，且是排序的
     const QStringList cats = catalog.categories();
-    CHECK(cats.contains(QStringLiteral("搜索")));
     CHECK(cats.contains(QStringLiteral("工具")));
-    CHECK(cats.contains(QStringLiteral("界面")));
-    CHECK(cats.contains(QStringLiteral("网络")));
-    CHECK(cats.size() == 4);
+    CHECK(cats.contains(QStringLiteral("效率")));
+    CHECK(cats.contains(QStringLiteral("设计")));
+    CHECK(cats.contains(QStringLiteral("换算")));
+    CHECK(cats.size() == 5);
     // 排序检查：与自身副本排序后应一致
     QStringList sorted = cats;
     sorted.sort(Qt::CaseSensitive);
@@ -2664,7 +2672,7 @@ void testCatalogCache()
         CHECK(catalog.isOffline());
         CHECK(catalog.entries().size() == 4);
         if (catalog.entries().size() == 4)
-            CHECK(catalog.entries().at(0).id == QStringLiteral("com.assistant.weather"));
+            CHECK(catalog.entries().at(0).id == QStringLiteral("com.assistant.texttools"));
     }
 }
 
@@ -2710,10 +2718,10 @@ void testCatalogMergeIntoRows()
     // 全部 4 个都可安装
     CHECK(mgr.availableRows().size() == 4);
 
-    // 把 weather 登记为"已安装"，它就该从可安装里消失
+    // 把 texttools 登记为"已安装"，它就该从可安装里消失
     InstalledPlugin installed;
-    installed.id = QStringLiteral("com.assistant.weather");
-    installed.version = QStringLiteral("1.2.0");
+    installed.id = QStringLiteral("com.assistant.texttools");
+    installed.version = QStringLiteral("1.1.0");
     installed.enabled = false;
     installed.origin.kind = QStringLiteral("market");
     CHECK(reg.upsertAndSave(installed));
@@ -2722,14 +2730,14 @@ void testCatalogMergeIntoRows()
     CHECK(available.size() == 3);
     for (const QVariant &row : available)
         CHECK(row.toMap().value(QStringLiteral("id")).toString()
-              != QStringLiteral("com.assistant.weather"));
+              != QStringLiteral("com.assistant.texttools"));
 
     // 已安装那一组里应该能看到它
     const QVariantList installedRows = mgr.installedRows();
     CHECK(installedRows.size() == 1);
     if (installedRows.size() == 1) {
         const QVariantMap row = installedRows.at(0).toMap();
-        CHECK(row.value(QStringLiteral("id")).toString() == QStringLiteral("com.assistant.weather"));
+        CHECK(row.value(QStringLiteral("id")).toString() == QStringLiteral("com.assistant.texttools"));
         CHECK(row.value(QStringLiteral("state")).toString() == QStringLiteral("installed"));
     }
 }
@@ -2793,12 +2801,15 @@ void testUpdateDetection()
     CHECK(reg.upsertAndSave(installed));
 
     // 索引声明 2.0.0，写在缓存里；市场 URL 指向不可达地址，走"网络失败→缓存"降级。
-    // 关键是 m_marketUrl 非空：seed 数据不参与更新检测（示例数据不该冒出"更新"）。
+    // 条目带真 url/sha（不是 example.com / 全 0），否则会被判成占位条目、不参与更新检测。
     const QByteArray index = R"({
       "schemaVersion": 1,
       "plugins": [
         { "id": "com.assistant.weather", "name": "天气", "summary": "s",
-          "latest": { "version": "2.0.0", "minAppVersion": "0.3.0" } }
+          "latest": { "version": "2.0.0", "minAppVersion": "0.3.0",
+                      "url": "https://updates.example.org/weather-2.0.0.zip",
+                      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "size": 1234 } }
       ]
     })";
     CHECK(writeTextFile(reg.marketCacheFile(),
@@ -2851,6 +2862,85 @@ void testUpdateDetection()
             CHECK(!row.value(QStringLiteral("hasUpdate")).toBool());
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// 内置市场：qrc 包 → 安装 → 启用/停用 → 卸载（与在线插件同一条链路）
+// ---------------------------------------------------------------------------
+
+void testInstallFromBuiltInMarket()
+{
+    SECTION("内置市场 / 从 qrc 安装并开关");
+
+    ScratchDir scratch;
+    if (!scratch.isValid()) { CHECK(false); return; }
+
+    PluginRegistry reg(scratch.pluginRoot());
+    CHECK(reg.load());
+
+    PluginCatalog catalog(&reg);
+    PluginInstaller installer(&reg);
+
+    QQmlEngine engine;
+    PluginLoader loader;
+    loader.setEngine(&engine);
+
+    PluginManager mgr(&reg, &loader);
+    mgr.setEngine(&engine);
+    mgr.setInstaller(&installer);
+    mgr.setCatalog(&catalog);
+
+    catalog.fetch(true);
+
+    const QString id = QStringLiteral("com.assistant.units");
+    CHECK(!reg.contains(id));
+
+    bool ok = false;
+    QString code;
+    QEventLoop loop;
+    QTimer timer;
+    timer.setSingleShot(true);
+    QObject::connect(&installer, &PluginInstaller::finished, &loop,
+                     [&](const QString &, bool success, const QString &failureCode,
+                         const QString &) {
+                         ok = success;
+                         code = failureCode;
+                         loop.quit();
+                     });
+    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timer.start(15000);
+
+    mgr.requestInstall(id);
+    loop.exec();
+
+    CHECK(ok);
+    CHECK(code.isEmpty());
+    CHECK(reg.contains(id));
+
+    // 装完自动启用 → QML 加载 → 页面出现在导航里
+    CHECK(loader.isLoaded(id));
+    CHECK(QFile::exists(reg.pluginDir(id) + QStringLiteral("/plugin.json")));
+    CHECK(QFile::exists(reg.pluginDir(id) + QStringLiteral("/main.qml")));
+
+    bool hasPage = false;
+    for (const QVariant &item : mgr.navigationEntries()) {
+        if (item.toMap().value(QStringLiteral("key")).toString()
+            == id + QStringLiteral(":units"))
+            hasPage = true;
+    }
+    CHECK(hasPage);
+
+    // 开关：停用 → 卸载；重新启用 → 再加载
+    mgr.setEnabled(id, false);
+    CHECK(!loader.isLoaded(id));
+
+    mgr.setEnabled(id, true);
+    CHECK(loader.isLoaded(id));
+
+    // 卸载：目录与状态都要干净
+    mgr.requestUninstall(id);
+    CHECK(!reg.contains(id));
+    CHECK(!QDir(reg.pluginDir(id)).exists());
 }
 
 } // namespace
@@ -3215,6 +3305,7 @@ int main(int argc, char **argv)
     testCatalogMergeIntoRows();
     testCatalogIncompatible();
     testUpdateDetection();
+    testInstallFromBuiltInMarket();
 
     testMarketInstallSuccess();
     testMarketInstallChecksumMismatch();

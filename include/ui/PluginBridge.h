@@ -29,6 +29,8 @@ class PluginBridge : public QObject
     /// 已加载插件贡献的命令（`commands` 扩展点的消费者）：[{pluginId,id,title,keyword}]
     Q_PROPERTY(QVariantList commands READ commands NOTIFY listsChanged)
     Q_PROPERTY(bool         isOffline       READ isOffline       NOTIFY catalogChanged)
+    /// 市场用的是内置索引（随安装包提供的真包），不是"网络失败后的缓存"
+    Q_PROPERTY(bool         builtIn         READ builtIn         NOTIFY catalogChanged)
     Q_PROPERTY(QString      fetchedAtText   READ fetchedAtText   NOTIFY catalogChanged)
     Q_PROPERTY(bool         loading         READ loading         NOTIFY loadingChanged)
 
@@ -41,6 +43,7 @@ public:
     QVariantList navigationEntries() const;
     QVariantList commands() const;
     bool    isOffline() const;
+    bool    builtIn() const;
     QString fetchedAtText() const;
     bool    loading() const { return m_loading; }
 

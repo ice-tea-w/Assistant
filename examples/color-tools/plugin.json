@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "id": "com.assistant.colortools",
+  "name": "颜色工具",
+  "version": "1.0.0",
+  "description": "HEX ↔ RGB 互转、取色块、一键复制，纯本地",
+  "author": "AssistantTeam",
+  "license": "MIT",
+  "icon": "🎨",
+  "runtime": "qml",
+  "engines": { "assistant": ">=0.3.0", "api": ">=2.0.0" },
+  "main": "main.qml",
+  "permissions": ["clipboard.write"],
+  "inject": ["clipboard", "settings"],
+  "contributes": {
+    "pages": [
+      { "id": "color", "title": "颜色工具", "icon": "🎨", "source": "Page.qml" }
+    ]
+  }
+}

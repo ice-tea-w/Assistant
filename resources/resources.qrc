@@ -34,5 +34,12 @@
         <file>qml/components/HeatmapChart.qml</file>
         <file>qml/components/TopNBarChart.qml</file>
         <file>market/seed-index.json</file>
+        <!-- market-plugins:begin -->
+        <!-- 由 tools/market-build.ps1 生成：随安装包内置的插件包 -->
+        <file>market/plugins/com.assistant.texttools-1.1.0.zip</file>
+        <file>market/plugins/com.assistant.colortools-1.0.0.zip</file>
+        <file>market/plugins/com.assistant.units-1.0.0.zip</file>
+        <file>market/plugins/com.assistant.pomodoro-1.0.0.zip</file>
+        <!-- market-plugins:end -->
     </qresource>
 </RCC>

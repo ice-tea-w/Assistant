@@ -84,6 +84,11 @@ bool PluginBridge::isOffline() const
     return m_manager ? m_manager->isOffline() : false;
 }
 
+bool PluginBridge::builtIn() const
+{
+    return m_manager ? m_manager->isBuiltIn() : false;
+}
+
 QString PluginBridge::fetchedAtText() const
 {
     return m_manager ? m_manager->fetchedAtText() : QString();
