@@ -20,6 +20,20 @@ Rectangle {
     property int  remainingSec: 25 * 60
     property bool running: false
 
+    // ---- 阶段循环：专注 → 短休息 → … → 每 4 个换长休息 ----
+    property string phase: "focus"           // focus / short / long
+    property int    cycle: 0                 // 本轮已完成几个专注（0–3 循环）
+    property int    todayCount: 0            // 今日完成的专注数
+    property string todayKey: ""             // 用来判断是不是"今天"
+
+    readonly property int shortBreakMin: 5
+    readonly property int longBreakMin: 15
+
+    readonly property string phaseLabel:
+        phase === "focus" ? "专注中" : (phase === "long" ? "长休息" : "短休息")
+    readonly property color phaseColor:
+        phase === "focus" ? accent : (dark ? "#4f9d6a" : "#3f8f5c")
+
     // ---- 提示音（走宿主的 sound 服务，需要清单 permissions: ["sound"]）----
     property bool   soundEnabled: true
     property string soundPath: ""            // 空 = 系统默认提示音
@@ -27,7 +41,9 @@ Rectangle {
     readonly property string soundLabel:
         soundPath === "" ? "系统默认提示音" : soundPath.split(/[\\/]/).pop()
 
-    readonly property int totalSec: workMinutes * 60
+    readonly property int totalSec:
+        phase === "focus" ? workMinutes * 60
+                          : (phase === "long" ? longBreakMin * 60 : shortBreakMin * 60)
     readonly property real progress:
         totalSec > 0 ? 1.0 - (remainingSec / totalSec) : 0
 
@@ -80,11 +96,46 @@ Rectangle {
                 host.log("warn", "提示音播放失败：" + soundLabel)
         }
 
+        var wasFocus = phase === "focus"
+        var message = ""
+
+        if (wasFocus) {
+            cycle = cycle + 1
+            todayCount = todayCount + 1
+            saveStats()
+            // 每 4 个专注换一次长休息
+            var longBreak = (cycle % 4) === 0
+            phase = longBreak ? "long" : "short"
+            message = longBreak
+                ? "第 " + cycle + " 个番茄完成，长休息 " + longBreakMin + " 分钟"
+                : "专注完成，休息 " + shortBreakMin + " 分钟（今日 " + todayCount + " 个）"
+        } else {
+            phase = "focus"
+            message = "休息结束，开始下一个专注"
+        }
+
+        // 自动进入下一阶段：番茄钟的节奏不该由用户手动推进
+        remainingSec = totalSec
         var notify = host.service("notify")
         if (notify)
-            notify.show("番茄钟结束，休息一下吧")
+            notify.show(message)
         else
-            host.toast("番茄钟结束")
+            host.toast(message)
+        start()
+    }
+
+    /// 跳过当前阶段：不计数、不提醒，直接切到下一个（专注 ↔ 休息）
+    function skipPhase() {
+        timer.stop()
+        running = false
+        phase = phase === "focus" ? "short" : "focus"
+        remainingSec = totalSec
+    }
+
+    function saveStats() {
+        host.setSetting("todayDate", todayKey)
+        host.setSetting("todayCount", todayCount)
+        host.setSetting("cycle", cycle)
     }
 
     // ---- 提示音操作 ----
@@ -141,6 +192,14 @@ Rectangle {
         soundEnabled = host.setting("soundEnabled", true)
         soundPath = host.setting("soundPath", "")
 
+        // 今日统计：跨天就清零（只信本地日期，不做时区花活）
+        var now = new Date()
+        todayKey = now.getFullYear() + "-" + (now.getMonth() + 1) + "-" + now.getDate()
+        if (host.setting("todayDate", "") === todayKey) {
+            todayCount = host.setting("todayCount", 0)
+            cycle = host.setting("cycle", 0) % 4
+        }
+
         // 生命周期：宿主在卸载本插件前会按逆序回收所有登记，包括这一条。
         // 声音同理——插件卸载时要把正在放的 MCI 设备关掉。
         host.onDispose(function () {
@@ -178,15 +237,30 @@ Rectangle {
                 font.bold: true
             }
             Text {
-                text: root.running ? "专注中" : "已暂停"
-                color: root.running ? root.accent : root.muted
+                text: "今日 " + root.todayCount + " 个 · 第 " + (root.cycle % 4 + 1) + "/4 个"
+                color: root.muted
+                font.pixelSize: 11
+            }
+            Text {
+                text: root.running ? root.phaseLabel : "已暂停"
+                color: root.running ? root.phaseColor : root.muted
                 font.pixelSize: 11
             }
         }
 
         Item { Layout.fillHeight: true }
 
-        // ---- 倒计时 ----
+        // ---- 阶段 + 倒计时 ----
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            text: root.phase === "focus"
+                  ? "专注"
+                  : (root.phase === "long" ? "长休息" : "短休息")
+            color: root.phaseColor
+            font.pixelSize: 12
+            font.bold: true
+        }
+
         Text {
             Layout.alignment: Qt.AlignHCenter
             text: root.clockText(root.remainingSec)
@@ -208,7 +282,7 @@ Rectangle {
                 width: parent.width * Math.max(0, Math.min(1, root.progress))
                 height: parent.height
                 radius: 4
-                color: root.accent
+                color: root.phaseColor
                 Behavior on width { NumberAnimation { duration: 200 } }
             }
         }
@@ -224,7 +298,8 @@ Rectangle {
                 model: [
                     { "label": "开始", "action": "start" },
                     { "label": "暂停", "action": "pause" },
-                    { "label": "重置", "action": "reset" }
+                    { "label": "重置", "action": "reset" },
+                    { "label": "跳过", "action": "skip" }
                 ]
 
                 Rectangle {
@@ -250,6 +325,7 @@ Rectangle {
                         onClicked: {
                             if (modelData.action === "start") root.start()
                             else if (modelData.action === "pause") root.pause()
+                            else if (modelData.action === "skip") root.skipPhase()
                             else root.reset()
                         }
                     }

@@ -43,7 +43,50 @@ Rectangle {
             { "name": "MB", "factor": 1048576 },
             { "name": "GB", "factor": 1073741824 },
             { "name": "TB", "factor": 1099511627776 }
+        ],
+        "面积": [
+            { "name": "平方米", "factor": 1 },
+            { "name": "平方千米", "factor": 1000000 },
+            { "name": "公顷", "factor": 10000 },
+            { "name": "亩", "factor": 666.6666666667 },
+            { "name": "平方英尺", "factor": 0.09290304 },
+            { "name": "平方英里", "factor": 2589988.110336 }
+        ],
+        "体积": [
+            { "name": "升", "factor": 1 },
+            { "name": "毫升", "factor": 0.001 },
+            { "name": "立方米", "factor": 1000 },
+            { "name": "美制加仑", "factor": 3.785411784 },
+            { "name": "英制加仑", "factor": 4.54609 },
+            { "name": "品脱（美）", "factor": 0.473176473 }
+        ],
+        "速度": [
+            { "name": "米/秒", "factor": 1 },
+            { "name": "千米/时", "factor": 0.2777777778 },
+            { "name": "英里/时", "factor": 0.44704 },
+            { "name": "节", "factor": 0.5144444444 },
+            { "name": "英尺/秒", "factor": 0.3048 }
+        ],
+        "时间": [
+            { "name": "秒", "factor": 1 },
+            { "name": "分钟", "factor": 60 },
+            { "name": "小时", "factor": 3600 },
+            { "name": "天", "factor": 86400 },
+            { "name": "周", "factor": 604800 },
+            { "name": "毫秒", "factor": 0.001 }
         ]
+    })
+
+    // 每个类别给一句参考，比干巴巴的换算更有用
+    readonly property var hints: ({
+        "长度": "1 英寸 = 2.54 厘米 · 1 英尺 = 12 英寸 · 1 英里 ≈ 1.609 千米",
+        "重量": "1 磅 = 16 盎司 ≈ 453.6 克 · 1 吨 = 1000 千克",
+        "温度": "摄氏 = (华氏 − 32) × 5/9 · 0 °C = 273.15 K",
+        "数据量": "按 1024 进制（1 KB = 1024 B）",
+        "面积": "1 公顷 = 15 亩 = 10000 平方米 · 1 平方英里 ≈ 259 公顷",
+        "体积": "1 立方米 = 1000 升 · 1 美制加仑 ≈ 3.785 升",
+        "速度": "1 米/秒 = 3.6 千米/时 · 1 节 ≈ 1.852 千米/时",
+        "时间": "1 天 = 24 小时 = 1440 分钟"
     })
 
     property string kind: host.setting("kind", "长度")
@@ -108,6 +151,20 @@ Rectangle {
         host.setSetting("inputText", inputText)
     }
 
+    /// 复制当前结果（走宿主的 clipboard 服务，需要清单 permissions: ["clipboard.write"]）
+    function copyResult() {
+        var value = convert()
+        if (value === "—") {
+            host.toast("没有可复制的结果")
+            return
+        }
+        var clip = host.service("clipboard")
+        if (clip && clip.write(value))
+            host.toast("已复制 " + value)
+        else
+            host.toast("剪贴板不可用")
+    }
+
     color: bgColor
 
     // 显式同步下拉框：用户操作会打断 currentIndex 绑定，所以这里监听状态变化回填。
@@ -149,7 +206,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 6
             Repeater {
-                model: ["长度", "重量", "温度", "数据量"]
+                model: ["长度", "重量", "温度", "数据量", "面积", "体积", "速度", "时间"]
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 28
@@ -303,15 +360,37 @@ Rectangle {
                     root.remember()
                 }
             }
+
+            Rectangle {
+                Layout.preferredWidth: 56
+                Layout.preferredHeight: 44
+                radius: 6
+                color: copyHover.containsMouse ? root.accent : root.panel
+                border.width: 1
+                border.color: root.edge
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "复制"
+                    color: copyHover.containsMouse ? "#ffffff" : root.fg
+                    font.pixelSize: 11
+                }
+
+                MouseArea {
+                    id: copyHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.copyResult()
+                }
+            }
         }
 
         Item { Layout.fillHeight: true }
 
         Text {
             Layout.fillWidth: true
-            text: kind === "温度"
-                  ? "温度用标准公式换算（摄氏 / 华氏 / 开尔文）。"
-                  : "数据量按 1024 进制；长度与重量按国际单位制换算。"
+            text: root.hints[root.kind] || ""
             color: root.muted
             font.pixelSize: 10
             wrapMode: Text.WordWrap

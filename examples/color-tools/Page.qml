@@ -57,7 +57,109 @@ Rectangle {
         var saved = host.setting("lastHex", "")
         if (!saved || !fromHex(saved))
             fromHex(hex)
+
+        var hist = host.setting("history", "")
+        history = hist ? hist.split(",").filter(function (h) { return h !== "" }) : []
         ready = true
+    }
+
+    // ---- 其它常见格式 --------------------------------------------------------
+
+    function hexOf(rr, gg, bb) {
+        return "#" + pad(rr.toString(16)) + pad(gg.toString(16)) + pad(bb.toString(16))
+    }
+
+    function rgbToHsl() {
+        var rr = r / 255, gg = g / 255, bb = b / 255
+        var max = Math.max(rr, gg, bb)
+        var min = Math.min(rr, gg, bb)
+        var l = (max + min) / 2
+        var h = 0, s = 0
+        if (max !== min) {
+            var d = max - min
+            s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+            if (max === rr)      h = (gg - bb) / d + (gg < bb ? 6 : 0)
+            else if (max === gg) h = (bb - rr) / d + 2
+            else                 h = (rr - gg) / d + 4
+            h /= 6
+        }
+        return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) }
+    }
+
+    function rgbToHsv() {
+        var rr = r / 255, gg = g / 255, bb = b / 255
+        var max = Math.max(rr, gg, bb)
+        var min = Math.min(rr, gg, bb)
+        var d = max - min
+        var h = 0
+        if (d !== 0) {
+            if (max === rr)      h = ((gg - bb) / d + (gg < bb ? 6 : 0)) / 6
+            else if (max === gg) h = ((bb - rr) / d + 2) / 6
+            else                 h = ((rr - gg) / d + 4) / 6
+        }
+        return {
+            h: Math.round(h * 360),
+            s: Math.round((max === 0 ? 0 : d / max) * 100),
+            v: Math.round(max * 100)
+        }
+    }
+
+    function rgbToCmyk() {
+        var rr = r / 255, gg = g / 255, bb = b / 255
+        var k = 1 - Math.max(rr, gg, bb)
+        if (k >= 1)
+            return { c: 0, m: 0, y: 0, k: 100 }
+        return {
+            c: Math.round((1 - rr - k) / (1 - k) * 100),
+            m: Math.round((1 - gg - k) / (1 - k) * 100),
+            y: Math.round((1 - bb - k) / (1 - k) * 100),
+            k: Math.round(k * 100)
+        }
+    }
+
+    /// HSL（0–360 / 0–100 / 0–100）→ RGB 0–255，配色建议用
+    function hslToRgb(hh, ss, ll) {
+        var h = ((hh % 360) + 360) % 360 / 360
+        var s = ss / 100
+        var l = ll / 100
+        if (s === 0) {
+            var v = Math.round(l * 255)
+            return { r: v, g: v, b: v }
+        }
+        var q = l < 0.5 ? l * (1 + s) : l + s - l * s
+        var p = 2 * l - q
+        function hue(t) {
+            if (t < 0) t += 1
+            if (t > 1) t -= 1
+            if (t < 1 / 6) return p + (q - p) * 6 * t
+            if (t < 1 / 2) return q
+            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6
+            return p
+        }
+        return {
+            r: Math.round(hue(h + 1 / 3) * 255),
+            g: Math.round(hue(h) * 255),
+            b: Math.round(hue(h - 1 / 3) * 255)
+        }
+    }
+
+    function paletteOf() {
+        var c = rgbToHsl()
+        var list = [
+            { "label": "类似", "hex": hexOf(hslToRgb(c.h - 30, c.s, c.l).r, hslToRgb(c.h - 30, c.s, c.l).g, hslToRgb(c.h - 30, c.s, c.l).b) },
+            { "label": "本色", "hex": hex },
+            { "label": "类似", "hex": hexOf(hslToRgb(c.h + 30, c.s, c.l).r, hslToRgb(c.h + 30, c.s, c.l).g, hslToRgb(c.h + 30, c.s, c.l).b) },
+            { "label": "互补", "hex": hexOf(hslToRgb(c.h + 180, c.s, c.l).r, hslToRgb(c.h + 180, c.s, c.l).g, hslToRgb(c.h + 180, c.s, c.l).b) }
+        ]
+        return list
+    }
+
+    function copyText(text) {
+        var clip = host.service("clipboard")
+        if (clip && clip.write(text))
+            host.toast("已复制 " + text)
+        else
+            host.toast("剪贴板不可用")
     }
 
     color: bgColor
@@ -67,10 +169,20 @@ Rectangle {
     onBChanged: persist()
 
     property bool ready: false
+    property var history: []
     function persist() {
         if (!ready)
             return
         host.setSetting("lastHex", hex)
+
+        // 最近颜色：当前色放最前，去重，最多 8 个
+        var list = [hex]
+        for (var i = 0; i < history.length && list.length < 8; i++) {
+            if (history[i] !== hex)
+                list.push(history[i])
+        }
+        history = list
+        host.setSetting("history", list.join(","))
     }
 
     ColumnLayout {
@@ -251,11 +363,146 @@ Rectangle {
             }
         }
 
+        // ---- 其它格式（点一下复制）----
+        Flow {
+            Layout.fillWidth: true
+            spacing: 6
+
+            Repeater {
+                model: {
+                    var hsl = root.rgbToHsl()
+                    var hsv = root.rgbToHsv()
+                    var cmyk = root.rgbToCmyk()
+                    return [
+                        { "label": "HEX",  "value": root.hex },
+                        { "label": "RGB",  "value": root.r + ", " + root.g + ", " + root.b },
+                        { "label": "HSL",  "value": hsl.h + ", " + hsl.s + "%, " + hsl.l + "%" },
+                        { "label": "HSV",  "value": hsv.h + ", " + hsv.s + "%, " + hsv.v + "%" },
+                        { "label": "CMYK", "value": cmyk.c + ", " + cmyk.m + ", " + cmyk.y + ", " + cmyk.k }
+                    ]
+                }
+
+                Rectangle {
+                    width: labelText.width + valueText.width + 22
+                    height: 26
+                    radius: 6
+                    color: fmtHover.containsMouse ? root.accent : root.panel
+                    border.width: 1
+                    border.color: root.edge
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 6
+
+                        Text {
+                            id: labelText
+                            text: modelData.label
+                            color: fmtHover.containsMouse ? "#ffffff" : root.muted
+                            font.pixelSize: 10
+                        }
+
+                        Text {
+                            id: valueText
+                            text: modelData.value
+                            color: fmtHover.containsMouse ? "#ffffff" : root.fg
+                            font.pixelSize: 11
+                            font.family: "Consolas"
+                        }
+                    }
+
+                    MouseArea {
+                        id: fmtHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.copyText(modelData.value)
+                    }
+                }
+            }
+        }
+
+        // ---- 配色建议 ----
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
+            Text {
+                text: "配色"
+                color: root.muted
+                font.pixelSize: 10
+            }
+
+            Repeater {
+                model: root.paletteOf()
+
+                Rectangle {
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 26
+                    radius: 6
+                    color: modelData.hex
+                    border.width: 1
+                    border.color: root.edge
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.fromHex(modelData.hex)
+                    }
+                }
+            }
+
+            Text {
+                text: "（点色块套用）"
+                color: root.muted
+                font.pixelSize: 10
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+            }
+        }
+
+        // ---- 最近颜色 ----
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
+            Text {
+                text: "最近"
+                color: root.muted
+                font.pixelSize: 10
+            }
+
+            Repeater {
+                model: root.history
+
+                Rectangle {
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 24
+                    radius: 4
+                    color: modelData
+                    border.width: modelData === root.hex ? 2 : 1
+                    border.color: modelData === root.hex ? root.accent : root.edge
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.fromHex(modelData)
+                    }
+                }
+            }
+
+            Text {
+                text: root.history.length === 0 ? "（改颜色后自动记录）" : ""
+                color: root.muted
+                font.pixelSize: 10
+                Layout.fillWidth: true
+            }
+        }
+
         Item { Layout.fillHeight: true }
 
         Text {
             Layout.fillWidth: true
-            text: "上次颜色会记住（host.setting）；复制走 clipboard 服务，需要清单声明 clipboard.write。"
+            text: "所有格式点一下即复制；最近颜色与上次颜色都会记住（host.setting）。"
             color: root.muted
             font.pixelSize: 10
             wrapMode: Text.WordWrap

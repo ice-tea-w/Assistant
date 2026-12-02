@@ -1697,7 +1697,9 @@ void testExampleTextTools()
 
     CHECK(m->checkEngine(QCoreApplication::applicationVersion(), &error));
     CHECK(m->checkApi(contract::kApiVersion, &error));
-    CHECK(m->permissions.isEmpty());        // 示例宣称零权限；悄悄加权限会让这条变红
+    // 示例只用剪贴板复制结果，不该顺手申请别的权限
+    CHECK(m->permissions == QStringList{QStringLiteral("clipboard.write")});
+    CHECK(m->inject == QStringList{QStringLiteral("clipboard")});
     CHECK(m->pages.size() == 1);
 
     QQmlEngine engine;
@@ -2832,7 +2834,9 @@ void testCatalogSeed()
         // 顺序 = market-build.ps1 的清单顺序
         CHECK(entries.at(0).id == QStringLiteral("com.assistant.texttools"));
         CHECK(entries.at(0).name == QStringLiteral("文本工具"));
-        CHECK(entries.at(0).latest.version == QStringLiteral("1.1.0"));
+        // 版本会随内容迭代走，别写死具体号——只要求形态合法且与导出一致
+        CHECK(!entries.at(0).latest.version.isEmpty());
+        CHECK(entries.at(0).latest.version.count(QLatin1Char('.')) == 2);
         CHECK(!entries.at(0).summary.isEmpty());
         CHECK(entries.at(0).categories.contains(QStringLiteral("工具")));
         CHECK(entries.at(0).tags.contains(QStringLiteral("内置")));
@@ -2956,10 +2960,18 @@ void testCatalogMergeIntoRows()
     // 全部 4 个都可安装
     CHECK(mgr.availableRows().size() == 4);
 
-    // 把 texttools 登记为"已安装"，它就该从可安装里消失
+    // 把 texttools 登记为"已安装"，它就该从可安装里消失。
+    // 版本从索引里取，别写死——插件内容每次迭代都会升版本。
+    QString marketVersion;
+    for (const MarketEntry &e : catalog.entries()) {
+        if (e.id == QStringLiteral("com.assistant.texttools"))
+            marketVersion = e.latest.version;
+    }
+    CHECK(!marketVersion.isEmpty());
+
     InstalledPlugin installed;
     installed.id = QStringLiteral("com.assistant.texttools");
-    installed.version = QStringLiteral("1.1.0");
+    installed.version = marketVersion;
     installed.enabled = false;
     installed.origin.kind = QStringLiteral("market");
     CHECK(reg.upsertAndSave(installed));

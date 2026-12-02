@@ -615,10 +615,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\plugin-pack.ps1 -Plu
 
 | 插件 | 分类 | 说明 | 演示的接口 |
 |---|---|---|---|
-| 文本工具 `com.assistant.texttools` | 工具/文本 | 大小写、去首尾空白、去重行、行反转、字数统计 | 页面 + `commands` 扩展点 |
-| 颜色工具 `com.assistant.colortools` | 工具/设计 | HEX↔RGB、随机色、复制；**搜索框输 `#rrggbb` 直接出 RGB** | **服务注入**（`clipboard`）+ **搜索源**（`search.providers`） |
-| 单位换算 `com.assistant.units` | 工具/换算 | 长度/重量/温度/数据量互转 | 页面 + `host.setting` |
-| 番茄钟 `com.assistant.pomodoro` | 效率 | 专注计时（1–180 分钟）、到点响铃（可选自定义音乐）、记住时长 | **`sound` 服务** + **`onDispose` 生命周期**（Timer 与声音自己清） |
+| 文本工具 `com.assistant.texttools` | 工具/文本 | 大小写 4 种、行处理 5 种、URL/Base64/HTML 编解码、命名转换 4 种，带统计与复制 | 页面 + `commands` + `clipboard` 服务 |
+| 颜色工具 `com.assistant.colortools` | 工具/设计 | HEX/RGB/HSL/HSV/CMYK 互转、配色建议、最近颜色、全格式可复制；**搜索框输 `#rrggbb` 直接出 RGB** | **服务注入**（`clipboard`）+ **搜索源**（`search.providers`） |
+| 单位换算 `com.assistant.units` | 工具/换算 | 长度/重量/温度/数据量/面积/体积/速度/时间 8 类互转，带参考与复制 | 页面 + `host.setting` + `clipboard` 服务 |
+| 番茄钟 `com.assistant.pomodoro` | 效率 | 专注/短休息/长休息自动循环（每 4 个长休息）、今日统计、到点响铃（可选自定义音乐） | **`sound` 服务** + **`onDispose` 生命周期**（Timer 与声音自己清） |
 
 想停掉：插件市场 → 该插件 → 关开关（卸载也行；内置包可卸载，和在线安装一致）。
 
