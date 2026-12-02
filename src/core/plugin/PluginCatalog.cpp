@@ -69,21 +69,25 @@ void PluginCatalog::fetch(bool force)
 {
     // ---- seed-only mode (default) ----
     if (m_marketUrl.isEmpty()) {
-        QList<MarketEntry> cached;
-        QDateTime cachedAt;
-
-        if (!force && loadCache(&cached, &cachedAt) && !cached.isEmpty()) {
-            applyEntries(cached, /*offline=*/true, cachedAt);
+        // 内置索引是编译进程序的：**永远以它为准**，不读缓存。
+        //
+        // 之前的实现是"缓存优先"，结果被一次本地演示（demo-market）留下的
+        // market-cache.json 顶掉，界面显示了演示市场的旧条目（texttools 1.0.0），
+        // 而随安装包提供的新索引（4 个内置插件）根本没露面。
+        // 缓存是"网络失败后的兜底"，不是"内置索引的替代品"。
+        QList<MarketEntry> seeded;
+        QString error;
+        if (loadSeed(&seeded, &error) && !seeded.isEmpty()) {
+            applyEntries(seeded, /*offline=*/true, QDateTime::currentDateTime());
             emit fetched(true, QStringLiteral("offline"));
             return;
         }
 
-        QList<MarketEntry> seeded;
-        QString error;
-        if (loadSeed(&seeded, &error) && !seeded.isEmpty()) {
-            const QDateTime now = QDateTime::currentDateTime();
-            applyEntries(seeded, /*offline=*/true, now);
-            saveCache();
+        // seed 都读不出来（资源损坏）才退回缓存：旧数据总比空列表强。
+        QList<MarketEntry> cached;
+        QDateTime cachedAt;
+        if (loadCache(&cached, &cachedAt) && !cached.isEmpty()) {
+            applyEntries(cached, /*offline=*/true, cachedAt);
             emit fetched(true, QStringLiteral("offline"));
             return;
         }

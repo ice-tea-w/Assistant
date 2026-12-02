@@ -2647,33 +2647,54 @@ void testCatalogSeed()
 
 void testCatalogCache()
 {
-    SECTION("PluginCatalog / 缓存写入与读取");
+    SECTION("PluginCatalog / 内置模式不被旧缓存顶掉");
 
     ScratchDir scratch;
     if (!scratch.isValid()) { CHECK(false); return; }
 
     PluginRegistry reg(scratch.pluginRoot());
     CHECK(reg.load());
-    CHECK(!QFileInfo::exists(reg.marketCacheFile()));
 
-    {
-        PluginCatalog catalog(&reg);
-        catalog.fetch(true);
-        CHECK(catalog.entries().size() == 4);
-    }
+    // 塞一份"上次连过的市场"留下的缓存（比如一次本地演示）。
+    // 内置模式（marketUrl 为空）必须以编译进去的 seed 为准，不能显示这份旧数据。
+    const QByteArray stale = R"({
+      "schemaVersion": 1,
+      "fetchedAt": "2026-11-04T00:00:00Z",
+      "index": {
+        "schemaVersion": 1,
+        "plugins": [
+          { "id": "com.stale.one", "name": "旧缓存条目", "summary": "s",
+            "categories": ["工具"], "tags": ["演示"],
+            "latest": { "version": "1.0.0",
+                        "url": "http://127.0.0.1:18730/stale.zip",
+                        "sha256": "3604d08f77d930592572ff57b8958d650299df2ba7cde5a4850e23378b8885fe",
+                        "size": 4103 } }
+        ]
+      }
+    })";
+    CHECK(writeTextFile(reg.marketCacheFile(), stale));
 
-    // 缓存文件应已写出
-    CHECK(QFileInfo::exists(reg.marketCacheFile()));
+    PluginCatalog catalog(&reg);
+    CHECK(catalog.marketUrl().isEmpty());
 
-    // 新实例走缓存路径（force=false），不再读 seed，但内容一致
-    {
-        PluginCatalog catalog(&reg);
-        catalog.fetch(false);
-        CHECK(catalog.isOffline());
-        CHECK(catalog.entries().size() == 4);
-        if (catalog.entries().size() == 4)
-            CHECK(catalog.entries().at(0).id == QStringLiteral("com.assistant.texttools"));
-    }
+    catalog.fetch(false);
+    CHECK(catalog.isOffline());
+
+    const auto entries = catalog.entries();
+    CHECK(entries.size() == 4);                       // seed，不是缓存里的 1 条
+    for (const MarketEntry &e : entries)
+        CHECK(e.id != QStringLiteral("com.stale.one"));
+    if (entries.size() == 4)
+        CHECK(entries.at(0).id == QStringLiteral("com.assistant.texttools"));
+
+    // 内置模式不写缓存：缓存只能由网络拉取产生
+    CHECK(QFileInfo::exists(reg.marketCacheFile()));  // 还是刚才那份，没被覆盖
+    const QByteArray after = [&]() {
+        QFile f(reg.marketCacheFile());
+        if (!f.open(QIODevice::ReadOnly)) return QByteArray();
+        return f.readAll();
+    }();
+    CHECK(after.contains("com.stale.one"));
 }
 
 void testCatalogCorruptCache()
@@ -2761,6 +2782,8 @@ void testCatalogIncompatible()
           "latest": { "version": "1.0.0", "minAppVersion": "99.0.0" } }
       ]
     })";
+    // 缓存属于"某个网络市场"，所以这里配一个不可达的 URL，让 fetch 走
+    // 网络失败 → 缓存兜底 的路径（内置模式不读缓存，是另一条用例）。
     const QByteArray wrapper = QByteArray(R"({"schemaVersion":1,"index":)") + index + "}";
     CHECK(writeTextFile(reg.marketCacheFile(), wrapper));
 
@@ -2768,8 +2791,22 @@ void testCatalogIncompatible()
     PluginManager mgr(&reg, &loader);
     PluginCatalog catalog(&reg);
     mgr.setCatalog(&catalog);
+    catalog.setMarketUrl(QStringLiteral("http://127.0.0.1:1/index.json"));
 
-    catalog.fetch(false);
+    {
+        QEventLoop loop;
+        QTimer timer;
+        bool fired = false;
+        QObject::connect(&catalog, &PluginCatalog::fetched, &loop,
+                         [&](bool, const QString &) { fired = true; loop.quit(); });
+        QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+        timer.setSingleShot(true);
+        timer.start(8000);
+        catalog.fetch(true);
+        if (!fired)
+            loop.exec();
+        CHECK(fired);
+    }
 
     const QVariantList rows = mgr.availableRows();
     CHECK(rows.size() == 1);
