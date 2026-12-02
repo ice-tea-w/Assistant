@@ -21,7 +21,7 @@ Rectangle {
 
     color: bgColor
 
-    function transform(mode) {
+    function applyOp(mode) {
         var text = input.text
         var lines = text.split("\n")
         var out = ""
@@ -135,7 +135,7 @@ Rectangle {
                                 input.text = ""
                                 output.text = ""
                             } else {
-                                root.transform(modelData.id)
+                                root.applyOp(modelData.id)
                             }
                         }
                     }

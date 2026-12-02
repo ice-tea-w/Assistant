@@ -110,6 +110,17 @@ Rectangle {
 
     color: bgColor
 
+    // 显式同步下拉框：用户操作会打断 currentIndex 绑定，所以这里监听状态变化回填。
+    Connections {
+        target: root
+        function onFromIndexChanged() { fromCombo.currentIndex = root.fromIndex }
+        function onToIndexChanged()   { toCombo.currentIndex = root.toIndex }
+        function onKindChanged() {
+            fromCombo.currentIndex = root.fromIndex
+            toCombo.currentIndex = root.toIndex
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 16
@@ -198,9 +209,12 @@ Rectangle {
             }
 
             ComboBox {
+                id: fromCombo
                 Layout.preferredWidth: 110
                 model: root.units.map(function (u) { return u.name })
-                currentIndex: root.fromIndex
+                // 不用 currentIndex: root.fromIndex —— 用户一选就会被内部赋值打断绑定，
+                // 之后“对调单位”或换类别时下拉框就不同步了。改成显式同步（见底部 Connections）。
+                Component.onCompleted: currentIndex = root.fromIndex
                 onActivated: {
                     root.fromIndex = index
                     root.remember()
@@ -280,9 +294,10 @@ Rectangle {
             }
 
             ComboBox {
+                id: toCombo
                 Layout.preferredWidth: 110
                 model: root.units.map(function (u) { return u.name })
-                currentIndex: root.toIndex
+                Component.onCompleted: currentIndex = root.toIndex
                 onActivated: {
                     root.toIndex = index
                     root.remember()

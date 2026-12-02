@@ -1,6 +1,6 @@
 {
     "schemaVersion":  1,
-    "generatedAt":  "2026-12-02T10:36:34Z",
+    "generatedAt":  "2026-12-02T10:42:54Z",
     "appMinVersion":  "0.3.0",
     "plugins":  [
                     {
@@ -23,8 +23,8 @@
                         "latest":  {
                                        "version":  "1.1.0",
                                        "url":  "qrc:/market/plugins/com.assistant.texttools-1.1.0.zip",
-                                       "sha256":  "e65055d85631f692dfd8d55addc0cb74de4a4be0a3060787ffad40157fe5bef5",
-                                       "size":  4407,
+                                       "sha256":  "8bac2e2978a15bbbb05c08602440299d7e31eb27db8fe0f278985ba33f9fabe6",
+                                       "size":  4403,
                                        "minAppVersion":  ">=0.3.0",
                                        "changelog":  "需要插件 API >=2.0.0"
                                    },
@@ -32,7 +32,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T10:36:33Z"
+                        "updatedAt":  "2026-12-02T10:42:54Z"
                     },
                     {
                         "id":  "com.assistant.colortools",
@@ -54,8 +54,8 @@
                         "latest":  {
                                        "version":  "1.0.0",
                                        "url":  "qrc:/market/plugins/com.assistant.colortools-1.0.0.zip",
-                                       "sha256":  "620a7f789e646b5cb2ef55c5d8914ef7a3e0d00623792b3aa251eb5fcd96423c",
-                                       "size":  3926,
+                                       "sha256":  "eecc88b21b82152ea4c0fa42b076461f4e689c4466bbf2e256c6119963445bdc",
+                                       "size":  3721,
                                        "minAppVersion":  ">=0.3.0",
                                        "changelog":  "需要插件 API >=2.0.0"
                                    },
@@ -63,7 +63,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T10:36:33Z"
+                        "updatedAt":  "2026-12-02T10:42:54Z"
                     },
                     {
                         "id":  "com.assistant.units",
@@ -85,8 +85,8 @@
                         "latest":  {
                                        "version":  "1.0.0",
                                        "url":  "qrc:/market/plugins/com.assistant.units-1.0.0.zip",
-                                       "sha256":  "e1386d256c1018a28033ed56a7c86e653965b88356df261a388d96368a06e62c",
-                                       "size":  3141,
+                                       "sha256":  "342763ef4421770831a7527c926f9a68d1c65a00f1665796dbd12505d89194ba",
+                                       "size":  3460,
                                        "minAppVersion":  ">=0.3.0",
                                        "changelog":  "需要插件 API >=1.0.0"
                                    },
@@ -94,7 +94,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T10:36:33Z"
+                        "updatedAt":  "2026-12-02T10:42:54Z"
                     },
                     {
                         "id":  "com.assistant.pomodoro",
@@ -124,7 +124,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T10:36:34Z"
+                        "updatedAt":  "2026-12-02T10:42:54Z"
                     }
                 ]
 }

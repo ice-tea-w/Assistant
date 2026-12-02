@@ -212,49 +212,6 @@ Rectangle {
             }
         }
 
-        // ---- 滑块 ----
-        Repeater {
-            model: [
-                { "label": "R", "value": root.r, "channel": 0 },
-                { "label": "G", "value": root.g, "channel": 1 },
-                { "label": "B", "value": root.b, "channel": 2 }
-            ]
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-
-                Text {
-                    Layout.preferredWidth: 16
-                    text: modelData.label
-                    color: root.muted
-                    font.pixelSize: 12
-                }
-
-                Slider {
-                    Layout.fillWidth: true
-                    from: 0
-                    to: 255
-                    stepSize: 1
-                    value: modelData.value
-                    onMoved: {
-                        if (modelData.channel === 0) root.r = Math.round(value)
-                        else if (modelData.channel === 1) root.g = Math.round(value)
-                        else root.b = Math.round(value)
-                    }
-                }
-
-                Text {
-                    Layout.preferredWidth: 34
-                    horizontalAlignment: Text.AlignRight
-                    text: modelData.value
-                    color: root.fg
-                    font.pixelSize: 12
-                    font.family: "Consolas"
-                }
-            }
-        }
-
         // ---- RGB 输入 ----
         RowLayout {
             Layout.fillWidth: true
@@ -276,12 +233,21 @@ Rectangle {
                 onAccepted: {
                     if (!root.fromRgb(text))
                         host.toast("请输入 R,G,B（0–255）")
+                    else
+                        rgbInput.text = root.hex
                 }
                 background: Rectangle {
                     color: root.panel
                     radius: 6
                     border.color: rgbInput.activeFocus ? root.accent : root.edge
                 }
+            }
+
+            Text {
+                text: "当前 " + root.r + ", " + root.g + ", " + root.b
+                color: root.muted
+                font.pixelSize: 11
+                font.family: "Consolas"
             }
         }
 

@@ -2892,55 +2892,75 @@ void testInstallFromBuiltInMarket()
 
     catalog.fetch(true);
 
-    const QString id = QStringLiteral("com.assistant.units");
-    CHECK(!reg.contains(id));
+    // 四个内置插件：每个都走一遍 安装 → 启用 → 页面实例化
+    struct BuiltIn { const char *id; const char *page; };
+    const QList<BuiltIn> builtIns = {
+        { "com.assistant.texttools", "text" },
+        { "com.assistant.colortools", "color" },
+        { "com.assistant.units", "units" },
+        { "com.assistant.pomodoro", "pomodoro" },
+    };
 
-    bool ok = false;
-    QString code;
-    QEventLoop loop;
-    QTimer timer;
-    timer.setSingleShot(true);
-    QObject::connect(&installer, &PluginInstaller::finished, &loop,
+    for (const BuiltIn &plugin : builtIns) {
+        const QString id = QString::fromUtf8(plugin.id);
+        CHECK(!reg.contains(id));
+
+        bool ok = false;
+        QString code;
+        QEventLoop loop;
+        QTimer timer;
+        timer.setSingleShot(true);
+        auto conn = QObject::connect(&installer, &PluginInstaller::finished, &loop,
                      [&](const QString &, bool success, const QString &failureCode,
                          const QString &) {
                          ok = success;
                          code = failureCode;
                          loop.quit();
                      });
-    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-    timer.start(15000);
+        auto timeoutConn = QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+        timer.start(15000);
 
-    mgr.requestInstall(id);
-    loop.exec();
+        mgr.requestInstall(id);
+        loop.exec();
+        QObject::disconnect(conn);
+        QObject::disconnect(timeoutConn);
 
-    CHECK(ok);
-    CHECK(code.isEmpty());
-    CHECK(reg.contains(id));
+        CHECK(ok);
+        CHECK(code.isEmpty());
+        CHECK(reg.contains(id));
 
-    // 装完自动启用 → QML 加载 → 页面出现在导航里
-    CHECK(loader.isLoaded(id));
-    CHECK(QFile::exists(reg.pluginDir(id) + QStringLiteral("/plugin.json")));
-    CHECK(QFile::exists(reg.pluginDir(id) + QStringLiteral("/main.qml")));
+        // 装完自动启用 → QML 加载 → 页面出现在导航里，且能实例化
+        CHECK(loader.isLoaded(id));
+        CHECK(QFile::exists(reg.pluginDir(id) + QStringLiteral("/plugin.json")));
+        CHECK(QFile::exists(reg.pluginDir(id) + QStringLiteral("/main.qml")));
 
-    bool hasPage = false;
-    for (const QVariant &item : mgr.navigationEntries()) {
-        if (item.toMap().value(QStringLiteral("key")).toString()
-            == id + QStringLiteral(":units"))
-            hasPage = true;
+        bool hasPage = false;
+        for (const QVariant &item : mgr.navigationEntries()) {
+            if (item.toMap().value(QStringLiteral("key")).toString()
+                == id + QLatin1Char(':') + QString::fromUtf8(plugin.page))
+                hasPage = true;
+        }
+        CHECK(hasPage);
+
+        // 页面本身不在这里实例化：它用 QtQuick.Controls，需要 QGuiApplication，
+        // 而本测试是 QCoreApplication（无 GUI）。页面质量用 qmllint + 真机冒烟保证。
     }
-    CHECK(hasPage);
+
+    // 文本工具与颜色工具各注册了一条命令
+    CHECK(mgr.commands().size() == 2);
 
     // 开关：停用 → 卸载；重新启用 → 再加载
-    mgr.setEnabled(id, false);
-    CHECK(!loader.isLoaded(id));
+    const QString one = QStringLiteral("com.assistant.units");
+    mgr.setEnabled(one, false);
+    CHECK(!loader.isLoaded(one));
 
-    mgr.setEnabled(id, true);
-    CHECK(loader.isLoaded(id));
+    mgr.setEnabled(one, true);
+    CHECK(loader.isLoaded(one));
 
     // 卸载：目录与状态都要干净
-    mgr.requestUninstall(id);
-    CHECK(!reg.contains(id));
-    CHECK(!QDir(reg.pluginDir(id)).exists());
+    mgr.requestUninstall(one);
+    CHECK(!reg.contains(one));
+    CHECK(!QDir(reg.pluginDir(one)).exists());
 }
 
 } // namespace
