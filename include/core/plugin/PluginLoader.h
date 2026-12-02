@@ -140,5 +140,7 @@ private:
     QQmlEngine *m_engine = nullptr;
     PluginExtensionRegistry *m_extensions = nullptr;
     PluginServiceRegistry   *m_services   = nullptr;
+    /// Current theme, kept so plugins loaded **after** setDark() still get it.
+    bool m_dark = false;
     QHash<QString, LoadedPlugin> m_loaded;
 };

@@ -95,6 +95,7 @@ bool PluginLoader::load(const PluginManifest &manifest, const QString &pluginDir
     const QString dataDir = pluginDir + QStringLiteral("/data");
     auto *host = new PluginHost(manifest.id, manifest.name, manifest.version, dataDir, this);
     host->setAppVersion(QCoreApplication::applicationVersion());
+    host->setDark(m_dark);
 
     // Per-plugin lifecycle group: created before QML runs, so anything the plugin
     // registers from Component.onCompleted is already tracked.
@@ -457,6 +458,10 @@ void PluginLoader::setAppVersion(const QString &appVersion)
 
 void PluginLoader::setDark(bool dark)
 {
+    // 记住当前主题：插件是在 setDark() 之后才加载的，若只推给"已加载的 host"，
+    // 新插件会拿到默认的 isDark=false —— 页面就会在深色宿主里画成浅色。
+    m_dark = dark;
+
     for (auto it = m_loaded.begin(); it != m_loaded.end(); ++it) {
         if (auto *host = static_cast<PluginHost *>(it->host))
             host->setDark(dark);

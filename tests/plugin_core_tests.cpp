@@ -1146,6 +1146,47 @@ void testLoaderUnloadAll()
 // 金丝雀：`host` 的每一个属性与每一个方法（tests/fixtures/plugin-full）
 // ---------------------------------------------------------------------------
 
+/// 主题必须在“后加载”的插件上也生效：main.cpp 的顺序是先 setDark() 再加载插件，
+/// 早期实现只推给已加载的 host，新插件拿到默认 isDark=false，页面在深色宿主里画成浅色。
+void testThemeReachesLatePlugins()
+{
+    SECTION("PluginLoader / 主题推给后加载的插件");
+
+    ScratchDir scratch;
+    if (!scratch.isValid()) { CHECK(false); return; }
+
+    const QString dir = scratch.path + QStringLiteral("/theme");
+    CHECK(writeTextFile(dir + QStringLiteral("/main.qml"), QByteArray(R"(
+import QtQml
+QtObject {
+    property bool dark: host.isDark
+}
+)")));
+
+    QQmlEngine engine;
+    PluginLoader loader;
+    loader.setEngine(&engine);
+
+    // 先设主题，再加载 —— 模拟 main.cpp 的真实顺序
+    loader.setDark(true);
+
+    const auto m = manifestFor(QStringLiteral("com.theme.one"), QStringLiteral("main.qml"));
+    QString error;
+    CHECK(loader.load(m, dir, &error));
+
+    QObject *object = loader.pluginObject(QStringLiteral("com.theme.one"));
+    CHECK(object != nullptr);
+    if (object)
+        CHECK(object->property("dark").toBool());      // 不能是默认的 false
+
+    // 后改主题，已加载的也要跟着变
+    loader.setDark(false);
+    if (object)
+        CHECK(!object->property("dark").toBool());
+
+    loader.unloadAll();
+}
+
 /// 把夹具目录里的文件（只拷根层，不递归）复制到 @p to。
 ///
 /// 必须复制后再加载：PluginHost 会在插件目录下建 `data/settings.json`，
@@ -3331,6 +3372,7 @@ int main(int argc, char **argv)
     testLoaderLoadAndUnload();
     testLoaderNavigation();
     testLoaderUnloadAll();
+    testThemeReachesLatePlugins();
     testCanaryFullApi();
     testExampleTextTools();
     testExtensionServicesLifecycle();
