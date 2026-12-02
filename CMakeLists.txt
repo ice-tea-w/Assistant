@@ -76,7 +76,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 
 # AppIndexer uses the Windows Shell Link COM interface (IShellLink, SHGetKnownFolderPath)
 if(WIN32)
-    target_link_libraries(${PROJECT_NAME} PRIVATE shell32 ole32 crypt32 advapi32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE shell32 ole32 crypt32 advapi32 winmm)
 endif()
 
 # ---- Qt 部署 ----

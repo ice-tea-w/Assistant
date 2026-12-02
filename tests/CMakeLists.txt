@@ -28,7 +28,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOMOC_RELAXED_MODE ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Network)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Network Widgets)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(miniz CONFIG REQUIRED)
@@ -77,9 +77,11 @@ target_link_libraries(assistant_core_tests PRIVATE
     Qt6::Gui      # QDesktopServices (PluginHost::openPath)
     Qt6::Qml      # QQmlEngine / QQmlComponent (PluginLoader)
     Qt6::Network  # QNetworkAccessManager (PluginCatalog)
+    Qt6::Widgets  # QFileDialog (PluginSoundService::pick)
     nlohmann_json::nlohmann_json
     spdlog::spdlog
     miniz::miniz
+    winmm         # MCI (PluginSoundService)
 )
 
 # The shipped app locates QML modules through the generated qt.conf. The test

@@ -64,6 +64,7 @@ inline constexpr char kNotify[]    = "notify";     ///< 短提示
 inline constexpr char kLogger[]    = "logger";     ///< 带插件前缀的日志
 inline constexpr char kClipboard[] = "clipboard";  ///< 剪贴板（按权限门控）
 inline constexpr char kOpen[]      = "open";       ///< 打开 URL/文件（复用 openPath 限制）
+inline constexpr char kSound[]     = "sound";      ///< 播放提示音 / 自定义音乐（按权限门控）
 
 } // namespace service
 
@@ -82,6 +83,7 @@ inline constexpr char kClipboardRead[]  = "clipboard.read";   ///< 读剪贴板
 inline constexpr char kClipboardWrite[] = "clipboard.write";  ///< 写剪贴板
 inline constexpr char kHotkey[]         = "hotkey";           ///< 注册全局热键
 inline constexpr char kShell[]          = "shell";            ///< 打开外部程序/链接
+inline constexpr char kSound[]          = "sound";            ///< 播放提示音/音乐（sound 服务）
 
 } // namespace capability
 

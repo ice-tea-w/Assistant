@@ -61,6 +61,7 @@ Rectangle {
             case "clipboard.write": return "写入剪贴板"
             case "hotkey":          return "注册全局热键"
             case "shell":           return "打开外部程序或链接"
+        case "sound":           return "播放提示音 / 音乐"
             default:                return name
         }
     }
@@ -1156,6 +1157,7 @@ Rectangle {
         case "clipboard.write": return "写入剪贴板"
         case "hotkey":          return "注册全局热键"
         case "shell":           return "运行外部程序"
+        case "sound":           return "播放提示音 / 音乐"
         default:                return p
         }
     }

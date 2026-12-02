@@ -6,10 +6,22 @@
 
 #include "contract/IHostApi.h"
 
+#include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QStringList>
+
+#ifdef Q_OS_WIN
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <mmsystem.h>
+#endif
 
 namespace {
 
@@ -226,4 +238,98 @@ bool PluginOpenService::url(const QString &value)
 {
     // Deliberately reusing PluginHost::openPath: one restriction list, not two.
     return m_host ? m_host->openPath(value) : false;
+}
+
+// ---------------------------------------------------------------------------
+// sound（MCI / winmm，不引 Qt Multimedia）
+// ---------------------------------------------------------------------------
+
+namespace {
+
+int g_soundInstanceCounter = 0;
+
+#ifdef Q_OS_WIN
+/// MCI 的命令是字符串协议，别名只能由我们自己拼（不含用户输入）。
+QString soundAlias(int id)
+{
+    return QStringLiteral("assistant_plugin_sound_%1").arg(id);
+}
+
+bool mciSend(const QString &command)
+{
+    return mciSendStringW(reinterpret_cast<LPCWSTR>(command.utf16()),
+                          nullptr, 0, nullptr) == 0;
+}
+#endif
+
+} // namespace
+
+PluginSoundService::PluginSoundService(QObject *parent)
+    : QObject(parent)
+    , m_instanceId(++g_soundInstanceCounter)
+{
+}
+
+PluginSoundService::~PluginSoundService()
+{
+    stop();
+}
+
+bool PluginSoundService::play(const QString &path)
+{
+#ifdef Q_OS_WIN
+    // 单实例单曲：换曲前先关掉上一首，避免两个 MCI 设备抢音频。
+    stop();
+
+    const QString trimmed = path.trimmed();
+    if (trimmed.isEmpty()) {
+        // 系统提示音：不需要文件，也没有"文件不存在"的问题。
+        return PlaySoundW(L"SystemNotification", nullptr,
+                          SND_ALIAS | SND_ASYNC | SND_NODEFAULT) != FALSE;
+    }
+
+    const QString native = QDir::toNativeSeparators(trimmed);
+    if (!QFileInfo::exists(native))
+        return false;
+
+    const QString alias = soundAlias(m_instanceId);
+
+    // mpegvideo 能吃 mp3/wma；失败再按 waveaudio 打开 wav。
+    const bool opened =
+        mciSend(QStringLiteral("open \"%1\" type mpegvideo alias %2").arg(native, alias))
+        || mciSend(QStringLiteral("open \"%1\" type waveaudio alias %2").arg(native, alias));
+    if (!opened)
+        return false;
+
+    if (!mciSend(QStringLiteral("play %1").arg(alias))) {
+        mciSend(QStringLiteral("close %1").arg(alias));
+        return false;
+    }
+    return true;
+#else
+    Q_UNUSED(path);
+    return false;
+#endif
+}
+
+void PluginSoundService::stop()
+{
+#ifdef Q_OS_WIN
+    // close 一个不存在的别名会返回错误，这里不需要区分——目的只是"确保停了"。
+    mciSend(QStringLiteral("close %1").arg(soundAlias(m_instanceId)));
+    PlaySoundW(nullptr, nullptr, 0);
+#endif
+}
+
+QString PluginSoundService::pick()
+{
+    // 测试进程是 QCoreApplication，没有事件循环可供模态对话框使用。
+    if (!qobject_cast<QApplication *>(QCoreApplication::instance()))
+        return QString();
+
+    return QFileDialog::getOpenFileName(
+        nullptr,
+        QStringLiteral("选择提示音乐"),
+        QString(),
+        QStringLiteral("音频文件 (*.wav *.mp3 *.wma);;所有文件 (*)"));
 }

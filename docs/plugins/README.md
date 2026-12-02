@@ -157,7 +157,7 @@ hello-1.0.0.zip
 | `engines.assistant` | 建议 | 兼容的宿主版本区间；省略表示"未声明"（只警告不拒绝） |
 | `engines.api` | 建议 | 需要的**插件 API 版本**区间（如 `">=1.0.0"`）；省略表示不声明。与 `engines.assistant` 是两条独立的轴，见 §7.2 |
 | `main` | ✅（qml） | 入口文件，插件内相对路径 |
-| `permissions` | 建议 | 字符串数组。**服务注入按它门控**（如 `clipboard` 服务需要 `clipboard.*`），其余仍只作声明展示（见 §4.6 / §9） |
+| `permissions` | 建议 | 字符串数组。**服务注入按它门控**（`clipboard` 需要 `clipboard.*`，`sound` 需要 `sound`），其余仍只作声明展示（见 §4.6 / §9） |
 | `inject` | 可选 | 需要的宿主服务名数组；缺任何一个宿主**拒绝启用**并报 `missing-service`（§4.6） |
 | `contributes.pages` | 可选 | 见 §5 |
 | `contributes.commands` | 可选 | **已解析、尚未生效**（§6） |
@@ -291,7 +291,8 @@ Component.onCompleted: {
 | `notify` | 总是 | `show(text)` |
 | `logger` | 总是 | `debug/info/warn/error(message)` |
 | `open` | 总是 | `url(value)`（走 `openPath` 的限制） |
-| `clipboard` | 清单声明 `clipboard.read` / `clipboard.write` | `read()` / `write(text)`，未声明的方向返回空/false |
+| clipboard | 清单声明 `clipboard.read` / `clipboard.write` | `read()` / `write(text)`，未声明的方向返回空/false |
+| `sound` | 清单声明 `sound` | `play(path)` / `stop()` / `pick()`：播 wav·mp3·wma；`path` 为空播系统提示音；`pick()` 弹系统的音频选择框 |
 
 ```qml
 var clip = host.service("clipboard")
@@ -592,7 +593,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\plugin-pack.ps1 -Plu
 | 文本工具 `com.assistant.texttools` | 工具/文本 | 大小写、去首尾空白、去重行、行反转、字数统计 | 页面 + `commands` 扩展点 |
 | 颜色工具 `com.assistant.colortools` | 工具/设计 | HEX↔RGB、滑块、随机色、复制 | **服务注入**（`clipboard`）+ `host.setting` |
 | 单位换算 `com.assistant.units` | 工具/换算 | 长度/重量/温度/数据量互转 | 页面 + `host.setting` |
-| 番茄钟 `com.assistant.pomodoro` | 效率 | 专注计时、结束提醒、记住时长 | **`onDispose` 可回收生命周期**（Timer 自己清） |
+| 番茄钟 `com.assistant.pomodoro` | 效率 | 专注计时（1–180 分钟）、到点响铃（可选自定义音乐）、记住时长 | **`sound` 服务** + **`onDispose` 生命周期**（Timer 与声音自己清） |
 
 想停掉：插件市场 → 该插件 → 关开关（卸载也行；内置包可卸载，和在线安装一致）。
 

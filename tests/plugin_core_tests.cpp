@@ -12,6 +12,7 @@
 #include "core/plugin/PluginCatalog.h"
 #include "core/plugin/PluginInstaller.h"
 #include "core/plugin/PluginManager.h"
+#include "core/plugin/PluginServices.h"
 #include "core/plugin/PluginSpec.h"
 #include "core/plugin/PluginManifest.h"
 #include "core/plugin/PluginRegistry.h"
@@ -1351,6 +1352,7 @@ void testExtensionServicesLifecycle()
     CHECK(services.contains(QStringLiteral("notify")));
     CHECK(services.contains(QStringLiteral("open")));
     CHECK(services.contains(QStringLiteral("clipboard")));   // 清单声明了 clipboard.read
+    CHECK(!services.contains(QStringLiteral("sound")));       // 没声明 sound 就拿不到，和 clipboard 同一套门控
     CHECK(object->property("settingsService").value<QObject *>() != nullptr);
     CHECK(object->property("clipboardService").value<QObject *>() != nullptr);
 
@@ -1416,6 +1418,67 @@ void testExtensionServicesLifecycle()
 
     CHECK(settingsJsonOf(dir).contains("disposed"));
 }
+
+// ---------------------------------------------------------------------------
+// sound 服务：按 permissions 门控；播不存在的文件必须失败而不是崩
+// ---------------------------------------------------------------------------
+
+void testSoundServiceGating()
+{
+    SECTION("sound 服务 / 权限门控与失败路径");
+
+    ScratchDir scratch;
+    if (!scratch.isValid()) { CHECK(false); return; }
+
+    PluginRegistry reg(scratch.pluginRoot());
+    CHECK(reg.load());
+    QQmlEngine engine;
+    PluginLoader loader;
+    loader.setEngine(&engine);
+    PluginManager mgr(&reg, &loader);
+    mgr.setEngine(&engine);
+
+    const auto install = [&](const QString &id, const QByteArray &manifest) {
+        const QString pkg = reg.rootDir() + QLatin1Char('/') + id;
+        QDir().mkpath(pkg);
+        writeTextFile(pkg + QStringLiteral("/plugin.json"), manifest);
+        writeTextFile(pkg + QStringLiteral("/main.qml"), QByteArray(kMinimalPluginQml));
+    };
+
+    // 声明了 sound 权限 → 服务可用 → 正常加载
+    install(QStringLiteral("com.sound.ok"), R"({
+        "manifestVersion":1,"id":"com.sound.ok","name":"有声","version":"1.0.0",
+        "main":"main.qml","permissions":["sound"],"inject":["sound"]
+    })");
+
+    // 要 sound 服务但没声明权限 → 服务不可用 → 拒绝启用并点名
+    install(QStringLiteral("com.sound.nope"), R"({
+        "manifestVersion":1,"id":"com.sound.nope","name":"无声","version":"1.0.0",
+        "main":"main.qml","inject":["sound"]
+    })");
+
+    CHECK(mgr.discoverUnregistered() == 2);
+
+    mgr.setEnabled(QStringLiteral("com.sound.ok"), true);
+    CHECK(loader.isLoaded(QStringLiteral("com.sound.ok")));
+
+    mgr.setEnabled(QStringLiteral("com.sound.nope"), true);
+    CHECK(!loader.isLoaded(QStringLiteral("com.sound.nope")));
+    {
+        const auto entry = reg.get(QStringLiteral("com.sound.nope"));
+        CHECK(entry.has_value());
+        if (entry)
+            CHECK(entry->problem.code == QStringLiteral("missing-service"));
+    }
+
+    // 失败路径：不存在的文件返回 false（不能抛、不能崩）
+    PluginSoundService service;
+    CHECK(!service.play(QStringLiteral("Z:/definitely/missing/ding.mp3")));
+
+    // 测试进程是 QCoreApplication，不能弹文件框 → 必须安全返回空串
+    CHECK(service.pick().isEmpty());
+}
+
 
 void testInjectGating()
 {
@@ -3377,6 +3440,7 @@ int main(int argc, char **argv)
     testExampleTextTools();
     testExtensionServicesLifecycle();
     testInjectGating();
+    testSoundServiceGating();
 
     testManagerDiscovery();
     testManagerRows();

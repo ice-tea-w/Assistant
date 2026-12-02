@@ -2,16 +2,16 @@
   "manifestVersion": 1,
   "id": "com.assistant.pomodoro",
   "name": "番茄钟",
-  "version": "1.1.0",
-  "description": "专注计时（1–180 分钟自由设置），结束提醒；记得上次时长",
+  "version": "1.2.0",
+  "description": "专注计时（1–180 分钟），到点播放提示音（可选自定义音乐）",
   "author": "AssistantTeam",
   "license": "MIT",
   "icon": "🍅",
   "runtime": "qml",
   "engines": { "assistant": ">=0.3.0", "api": ">=2.0.0" },
   "main": "main.qml",
-  "permissions": [],
-  "inject": ["settings", "notify"],
+  "permissions": ["sound"],
+  "inject": ["settings", "notify", "sound"],
   "contributes": {
     "pages": [
       { "id": "pomodoro", "title": "番茄钟", "icon": "🍅", "source": "Page.qml" }

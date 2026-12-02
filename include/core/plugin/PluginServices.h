@@ -152,3 +152,30 @@ public:
 private:
     PluginHost *m_host = nullptr;
 };
+
+/// 播放提示音 / 自定义音乐，按 `permissions: ["sound"]` 门控。
+///
+/// Windows 上用 MCI（winmm）：支持 wav / mp3 / wma，不需要引入 Qt Multimedia
+/// 或 ffmpeg。`play("")` 播系统提示音；`play(path)` 播指定文件（异步）。
+/// `pick()` 弹系统的音频文件选择框，返回路径（取消返回空串）——
+/// 插件自己拿不到 QFileDialog，所以"自定义音乐"必须由宿主提供。
+class PluginSoundService : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit PluginSoundService(QObject *parent = nullptr);
+    ~PluginSoundService() override;
+
+    /// 播 @p path；空串表示系统默认提示音。返回 false 表示打不开/不可用。
+    Q_INVOKABLE bool play(const QString &path);
+
+    /// 停止当前播放。
+    Q_INVOKABLE void stop();
+
+    /// 打开文件选择框，返回选中的音频路径；取消或无法弹框返回空串。
+    Q_INVOKABLE QString pick();
+
+private:
+    int m_instanceId = 0;
+};

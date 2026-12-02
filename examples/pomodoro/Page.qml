@@ -20,6 +20,13 @@ Rectangle {
     property int  remainingSec: 25 * 60
     property bool running: false
 
+    // ---- 提示音（走宿主的 sound 服务，需要清单 permissions: ["sound"]）----
+    property bool   soundEnabled: true
+    property string soundPath: ""            // 空 = 系统默认提示音
+
+    readonly property string soundLabel:
+        soundPath === "" ? "系统默认提示音" : soundPath.split(/[\\/]/).pop()
+
     readonly property int totalSec: workMinutes * 60
     readonly property real progress:
         totalSec > 0 ? 1.0 - (remainingSec / totalSec) : 0
@@ -65,11 +72,53 @@ Rectangle {
         running = false
         timer.stop()
         remainingSec = 0
+
+        // 先响，再提示：声音是"到点"的第一信号
+        if (soundEnabled) {
+            var snd = host.service("sound")
+            if (snd && !snd.play(soundPath))
+                host.log("warn", "提示音播放失败：" + soundLabel)
+        }
+
         var notify = host.service("notify")
         if (notify)
             notify.show("番茄钟结束，休息一下吧")
         else
             host.toast("番茄钟结束")
+    }
+
+    // ---- 提示音操作 ----
+    function applySoundEnabled(on) {
+        soundEnabled = on
+        host.setSetting("soundEnabled", on)
+    }
+
+    function pickSound() {
+        var snd = host.service("sound")
+        if (!snd) {
+            host.toast("宿主没有提供声音服务")
+            return
+        }
+        var path = snd.pick()
+        if (path === "")
+            return                       // 用户取消
+        soundPath = path
+        host.setSetting("soundPath", path)
+        snd.play(path)
+    }
+
+    function previewSound() {
+        var snd = host.service("sound")
+        if (snd && !snd.play(soundPath))
+            host.toast("这个文件放不了（支持 wav / mp3 / wma）")
+    }
+
+    function clearSound() {
+        soundPath = ""
+        host.setSetting("soundPath", "")
+        var snd = host.service("sound")
+        if (snd)
+            snd.stop()
     }
 
     Timer {
@@ -89,10 +138,16 @@ Rectangle {
     Component.onCompleted: {
         workMinutes = host.setting("workMinutes", 25)
         remainingSec = workMinutes * 60
+        soundEnabled = host.setting("soundEnabled", true)
+        soundPath = host.setting("soundPath", "")
 
         // 生命周期：宿主在卸载本插件前会按逆序回收所有登记，包括这一条。
+        // 声音同理——插件卸载时要把正在放的 MCI 设备关掉。
         host.onDispose(function () {
             timer.stop()
+            var snd = host.service("sound")
+            if (snd)
+                snd.stop()
             host.log("info", "番茄钟清理：计时器已停止")
         })
     }
@@ -274,6 +329,137 @@ Rectangle {
                         onClicked: root.applyMinutes(modelData)
                     }
                 }
+            }
+        }
+
+        // ---- 提示音 ----
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignHCenter
+            spacing: 6
+
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 8
+
+                // 开关（胶囊）
+                Rectangle {
+                    width: 64
+                    height: 24
+                    radius: 12
+                    color: root.soundEnabled ? root.accent : root.panel
+                    border.width: 1
+                    border.color: root.soundEnabled ? root.accent : root.edge
+                    opacity: root.soundEnabled ? 1 : 0.75
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.soundEnabled ? "提示音开" : "提示音关"
+                        color: root.soundEnabled ? "#ffffff" : root.fg
+                        font.pixelSize: 10
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.applySoundEnabled(!root.soundEnabled)
+                    }
+                }
+
+                Text {
+                    Layout.preferredWidth: 150
+                    text: root.soundLabel
+                    color: root.muted
+                    font.pixelSize: 11
+                    elide: Text.ElideMiddle
+                }
+
+                // 选音乐
+                Rectangle {
+                    width: 70
+                    height: 24
+                    radius: 6
+                    color: pickMouse.containsMouse ? root.accent : root.panel
+                    border.width: 1
+                    border.color: root.edge
+                    enabled: root.soundEnabled
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "选音乐"
+                        color: pickMouse.containsMouse ? "#ffffff" : root.fg
+                        font.pixelSize: 11
+                    }
+
+                    MouseArea {
+                        id: pickMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.pickSound()
+                    }
+                }
+
+                // 试听
+                Rectangle {
+                    width: 46
+                    height: 24
+                    radius: 6
+                    color: tryMouse.containsMouse ? root.accent : root.panel
+                    border.width: 1
+                    border.color: root.edge
+                    enabled: root.soundEnabled
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "试听"
+                        color: tryMouse.containsMouse ? "#ffffff" : root.fg
+                        font.pixelSize: 11
+                    }
+
+                    MouseArea {
+                        id: tryMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.previewSound()
+                    }
+                }
+
+                // 恢复默认
+                Rectangle {
+                    width: 66
+                    height: 24
+                    radius: 6
+                    color: resetMouse.containsMouse ? root.accent : root.panel
+                    border.width: 1
+                    border.color: root.edge
+                    visible: root.soundPath !== ""
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "默认铃声"
+                        color: resetMouse.containsMouse ? "#ffffff" : root.fg
+                        font.pixelSize: 11
+                    }
+
+                    MouseArea {
+                        id: resetMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.clearSound()
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignHCenter
+                horizontalAlignment: Text.AlignHCenter
+                text: "支持的格式：wav / mp3 / wma；留空则播系统提示音。"
+                color: root.muted
+                font.pixelSize: 10
             }
         }
 

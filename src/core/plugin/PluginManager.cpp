@@ -109,6 +109,16 @@ PluginManager::PluginManager(PluginRegistry *registry, PluginLoader *loader, QOb
                 || manifest.permissions.contains(QLatin1String(capability::kClipboardWrite));
         });
 
+    // 声音：播放提示音/自定义音乐 + 系统文件选择框。同样按权限门控——
+    // "能放声音"是能力，不是默认自由。
+    m_services.registerService(QLatin1String(service::kSound),
+        [](PluginHost *, const PluginManifest &) {
+            return new PluginSoundService();
+        },
+        [](const PluginManifest &manifest) {
+            return manifest.permissions.contains(QLatin1String(capability::kSound));
+        });
+
     if (m_loader) {
         // Any load/unload changes what the navigation should show.
         connect(m_loader, &PluginLoader::navigationChanged,
