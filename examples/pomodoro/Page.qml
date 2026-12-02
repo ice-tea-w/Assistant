@@ -48,6 +48,19 @@ Rectangle {
         remainingSec = totalSec
     }
 
+    /// 设置专注时长（分钟）。输入框、快捷档位、恢复设置都走这里，只保留一个入口。
+    function applyMinutes(m) {
+        if (isNaN(m)) {
+            minutesInput.text = workMinutes
+            return
+        }
+        const v = Math.max(1, Math.min(180, Math.round(m)))
+        workMinutes = v
+        host.setSetting("workMinutes", v)
+        reset()
+        minutesInput.text = v
+    }
+
     function finish() {
         running = false
         timer.stop()
@@ -85,6 +98,15 @@ Rectangle {
     }
 
     color: bgColor
+
+    // 用快捷档位或恢复设置改时长时，输入框要跟着变（用户正在输入时不要抢焦点）
+    Connections {
+        target: root
+        function onWorkMinutesChanged() {
+            if (!minutesInput.activeFocus)
+                minutesInput.text = root.workMinutes
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -191,26 +213,67 @@ Rectangle {
                 font.pixelSize: 11
             }
 
-            ComboBox {
-                Layout.preferredWidth: 90
-                model: [15, 25, 45, 60]
-                currentIndex: {
-                    var list = [15, 25, 45, 60]
-                    var i = list.indexOf(root.workMinutes)
-                    return i < 0 ? 1 : i
-                }
+            // 可自由填写（1–180 分钟），不再限制在几个预设档位
+            TextField {
+                id: minutesInput
+                Layout.preferredWidth: 64
+                text: root.workMinutes
                 enabled: !root.running
-                onActivated: {
-                    root.workMinutes = model[index]
-                    host.setSetting("workMinutes", root.workMinutes)
-                    root.reset()
+                horizontalAlignment: TextInput.AlignHCenter
+                color: root.fg
+                font.pixelSize: 13
+                font.family: "Consolas"
+                selectByMouse: true
+                validator: IntValidator { bottom: 1; top: 180 }
+                onEditingFinished: root.applyMinutes(parseInt(text))
+                background: Rectangle {
+                    color: root.panel
+                    radius: 6
+                    border.color: minutesInput.activeFocus ? root.accent : root.edge
                 }
             }
 
             Text {
-                text: "分钟"
+                text: "分钟（1–180）"
                 color: root.muted
                 font.pixelSize: 11
+            }
+        }
+
+        // 常用档位做快捷入口；真正的来源是上面那个输入框
+        RowLayout {
+            Layout.alignment: Qt.AlignHCenter
+            spacing: 6
+
+            Repeater {
+                model: [15, 25, 45, 60]
+
+                Rectangle {
+                    width: 52
+                    height: 24
+                    radius: 6
+                    color: root.workMinutes === modelData
+                           ? root.accent
+                           : (presetMouse.containsMouse ? root.panel : "transparent")
+                    border.width: 1
+                    border.color: root.workMinutes === modelData ? root.accent : root.edge
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData
+                        color: root.workMinutes === modelData ? "#ffffff" : root.fg
+                        font.pixelSize: 11
+                        font.family: "Consolas"
+                    }
+
+                    MouseArea {
+                        id: presetMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.applyMinutes(modelData)
+                    }
+                }
             }
         }
 

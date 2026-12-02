@@ -39,7 +39,7 @@
         <file>market/plugins/com.assistant.texttools-1.1.0.zip</file>
         <file>market/plugins/com.assistant.colortools-1.0.0.zip</file>
         <file>market/plugins/com.assistant.units-1.0.0.zip</file>
-        <file>market/plugins/com.assistant.pomodoro-1.0.0.zip</file>
+        <file>market/plugins/com.assistant.pomodoro-1.1.0.zip</file>
         <!-- market-plugins:end -->
     </qresource>
 </RCC>

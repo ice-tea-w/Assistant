@@ -1,6 +1,6 @@
 {
     "schemaVersion":  1,
-    "generatedAt":  "2026-12-02T10:42:54Z",
+    "generatedAt":  "2026-12-02T12:31:42Z",
     "appMinVersion":  "0.3.0",
     "plugins":  [
                     {
@@ -32,7 +32,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T10:42:54Z"
+                        "updatedAt":  "2026-12-02T12:31:41Z"
                     },
                     {
                         "id":  "com.assistant.colortools",
@@ -63,7 +63,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T10:42:54Z"
+                        "updatedAt":  "2026-12-02T12:31:41Z"
                     },
                     {
                         "id":  "com.assistant.units",
@@ -94,13 +94,13 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T10:42:54Z"
+                        "updatedAt":  "2026-12-02T12:31:42Z"
                     },
                     {
                         "id":  "com.assistant.pomodoro",
                         "name":  "番茄钟",
-                        "summary":  "25 分钟专注计时，结束提醒；页面关掉也记得上次设置",
-                        "description":  "25 分钟专注计时，结束提醒；页面关掉也记得上次设置",
+                        "summary":  "专注计时（1–180 分钟自由设置），结束提醒；记得上次时长",
+                        "description":  "专注计时（1–180 分钟自由设置），结束提醒；记得上次时长",
                         "author":  "AssistantTeam",
                         "categories":  [
                                            "效率"
@@ -113,10 +113,10 @@
 
                                         ],
                         "latest":  {
-                                       "version":  "1.0.0",
-                                       "url":  "qrc:/market/plugins/com.assistant.pomodoro-1.0.0.zip",
-                                       "sha256":  "80eae14f10300d53a17ae2923c44b07ac66b2f80950cb81acd2233769120e3a7",
-                                       "size":  3005,
+                                       "version":  "1.1.0",
+                                       "url":  "qrc:/market/plugins/com.assistant.pomodoro-1.1.0.zip",
+                                       "sha256":  "8a5a5b64d6252df1fa92d5cb957ff465d69fd9a15a3b2812bfd3eecdb0813a5c",
+                                       "size":  3583,
                                        "minAppVersion":  ">=0.3.0",
                                        "changelog":  "需要插件 API >=2.0.0"
                                    },
@@ -124,7 +124,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T10:42:54Z"
+                        "updatedAt":  "2026-12-02T12:31:42Z"
                     }
                 ]
 }
