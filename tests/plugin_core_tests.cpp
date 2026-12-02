@@ -12,6 +12,7 @@
 #include "core/plugin/PluginCatalog.h"
 #include "core/plugin/PluginInstaller.h"
 #include "core/plugin/PluginManager.h"
+#include "core/plugin/JsSearchProvider.h"
 #include "core/plugin/PluginServices.h"
 #include "core/plugin/PluginSpec.h"
 #include "core/plugin/PluginManifest.h"
@@ -1360,7 +1361,8 @@ void testExtensionServicesLifecycle()
     const QString points = object->property("seenPoints").toString();
     CHECK(points.contains(QStringLiteral("nav.pages")));
     CHECK(points.contains(QStringLiteral("commands")));
-    CHECK(points.contains(QStringLiteral("search.providers(no-consumer)")));
+    CHECK(points.contains(QStringLiteral("search.providers")));
+    CHECK(!points.contains(QStringLiteral("search.providers(no-consumer)")));  // 已有消费者
 
     CHECK(object->property("unknownPointRefused").toBool());
     CHECK(object->property("unknownPointError").toString().contains(QStringLiteral("未声明")));
@@ -1417,6 +1419,117 @@ void testExtensionServicesLifecycle()
     }
 
     CHECK(settingsJsonOf(dir).contains("disposed"));
+}
+
+// ---------------------------------------------------------------------------
+// search.providers：JS 函数 → ISearchProvider 的映射与生命周期
+// ---------------------------------------------------------------------------
+
+void testJsSearchProviderMapping()
+{
+    SECTION("JsSearchProvider / 映射、trigger 门控、limit");
+
+    QQmlEngine engine;
+
+    // 注意：这里直接用 engine.evaluate 拿函数值，模拟 addSearchProvider 收到的 QJSValue。
+    const QJSValue fn = engine.evaluate(R"(
+        (function (text, limit) {
+            return [
+                { title: "颜色 " + text, subtitle: "副标题", type: "plugin", score: 900 },
+                { title: "", subtitle: "没有标题的结果会被丢掉" },
+                { title: "打开示例", type: "url", path: "https://example.org" }
+            ]
+        })
+    )");
+    CHECK(fn.isCallable());
+
+    JsSearchProvider provider(QStringLiteral("plugin:test:colors"),
+                              QStringLiteral("#"), 40, fn);
+
+    // trigger 不匹配 → 不调用，返回空
+    CHECK(provider.query(QStringLiteral("hello"), 10).isEmpty());
+
+    // 匹配 → 映射；空标题被丢弃；url 类型带 path
+    const QList<SearchResult> results = provider.query(QStringLiteral("#ff8800"), 10);
+    CHECK(results.size() == 2);
+    if (results.size() == 2) {
+        CHECK(results.at(0).title == QStringLiteral("颜色 #ff8800"));
+        CHECK(results.at(0).subtitle == QStringLiteral("副标题"));
+        CHECK(results.at(0).type == SearchResult::Plugin);
+        CHECK(results.at(0).score == 900);
+        CHECK(results.at(0).priority == 40);          // 结果没给 priority → 用贡献的
+        CHECK(results.at(1).type == SearchResult::Url);
+        CHECK(results.at(1).path == QStringLiteral("https://example.org"));
+    }
+
+    // limit：插件返回 3 条，宿主只要 1 条
+    CHECK(provider.query(QStringLiteral("#ff8800"), 1).size() == 1);
+
+    // 不可调用的函数值 → 空，不崩
+    JsSearchProvider broken(QStringLiteral("plugin:test:broken"),
+                            QString(), 0, QJSValue());
+    CHECK(broken.query(QStringLiteral("x"), 10).isEmpty());
+}
+
+void testSearchProviderExtension()
+{
+    SECTION("search.providers / 注册 → 可见 → 卸载后消失");
+
+    ScratchDir scratch;
+    if (!scratch.isValid()) { CHECK(false); return; }
+
+    PluginRegistry reg(scratch.pluginRoot());
+    CHECK(reg.load());
+    QQmlEngine engine;
+    PluginLoader loader;
+    loader.setEngine(&engine);
+    PluginManager mgr(&reg, &loader);
+    mgr.setEngine(&engine);
+
+    const QString dir = reg.rootDir() + QStringLiteral("/com.search.demo");
+    QDir().mkpath(dir);
+    CHECK(writeTextFile(dir + QStringLiteral("/plugin.json"), R"({
+        "manifestVersion":1,"id":"com.search.demo","name":"搜索示例","version":"1.0.0",
+        "main":"main.qml"
+    })"));
+    CHECK(writeTextFile(dir + QStringLiteral("/main.qml"), R"(
+import QtQml
+QtObject {
+    Component.onCompleted: {
+        host.addSearchProvider("demo", "示例源", "", 10, function (text, limit) {
+            return [{ title: "结果 " + text, subtitle: "来自插件" }]
+        })
+    }
+}
+)"));
+
+    CHECK(mgr.discoverUnregistered() == 1);
+
+    bool notified = false;
+    QObject::connect(&mgr, &PluginManager::searchProvidersChanged,
+                     &mgr, [&notified]() { notified = true; });
+
+    mgr.setEnabled(QStringLiteral("com.search.demo"), true);
+    CHECK(loader.isLoaded(QStringLiteral("com.search.demo")));
+    CHECK(notified);
+
+    const auto providers = mgr.searchProviders();
+    CHECK(providers.size() == 1);
+    if (providers.size() == 1) {
+        CHECK(providers.at(0)->providerId()
+              == QStringLiteral("plugin:com.search.demo:demo"));
+        const QList<SearchResult> results = providers.at(0)->query(QStringLiteral("abc"), 5);
+        CHECK(results.size() == 1);
+        if (results.size() == 1) {
+            CHECK(results.at(0).title == QStringLiteral("结果 abc"));
+            CHECK(results.at(0).subtitle == QStringLiteral("来自插件"));
+            CHECK(results.at(0).type == SearchResult::Plugin);
+        }
+    }
+
+    // 停用 → 贡献被回收 → provider 列表清空
+    mgr.setEnabled(QStringLiteral("com.search.demo"), false);
+    CHECK(mgr.searchProviders().isEmpty());
 }
 
 // ---------------------------------------------------------------------------
@@ -3441,6 +3554,8 @@ int main(int argc, char **argv)
     testExtensionServicesLifecycle();
     testInjectGating();
     testSoundServiceGating();
+    testJsSearchProviderMapping();
+    testSearchProviderExtension();
 
     testManagerDiscovery();
     testManagerRows();

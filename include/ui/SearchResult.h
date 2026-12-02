@@ -7,7 +7,7 @@
 /// (Calculator, AppIndexer, FileSearcher) to feed results into QML.
 struct SearchResult
 {
-    enum Type { Builtin, App, File, Calculator, Url };
+    enum Type { Builtin, App, File, Calculator, Url, Plugin };
 
     QString  id;         // unique identifier, e.g. "cmd://opencalculator"
     QString  title;      // primary display text
@@ -26,6 +26,7 @@ struct SearchResult
         case File:       return QStringLiteral("file");
         case Calculator: return QStringLiteral("calculator");
         case Url:        return QStringLiteral("url");
+        case Plugin:     return QStringLiteral("plugin");
         default:         return QStringLiteral("builtin");
         }
     }

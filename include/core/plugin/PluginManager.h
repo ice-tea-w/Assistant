@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ISearchProvider.h"
 #include "core/plugin/PluginManifest.h"
 #include "core/plugin/PluginExtensionRegistry.h"
 #include "core/plugin/PluginServices.h"
@@ -9,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <memory>
 
 class QQmlEngine;
 class PluginRegistry;
@@ -58,6 +60,10 @@ public:
     /// Commands contributed by **loaded** plugins, for the UI.
     /// Each entry: { pluginId, id, title, keyword }.
     QVariantList commands() const;
+
+    /// search.providers 的消费者：把插件注册的 query 函数包成 ISearchProvider。
+    /// 插件卸载/停用后对应 provider 消失（main.cpp 会整体替换 AppBridge 的列表）。
+    QList<std::shared_ptr<ISearchProvider>> searchProviders() const;
 
     /// Run one contributed command. The command's `run` value must be callable
     /// (a QML/JS function captured at registration time).
@@ -132,6 +138,9 @@ public:
 signals:
     void viewChanged();          ///< any row changed (list must re-read)
     void navigationChanged();    ///< navigation items changed
+    /// 插件贡献的检索来源变了（注册/撤销/插件卸载）。main.cpp 据此把
+    /// `searchProviders()` 的新列表整体推给 AppBridge。
+    void searchProvidersChanged();
     void toast(const QString &level, const QString &text);
 
     // ---- install progress (forwarded from PluginInstaller) ----

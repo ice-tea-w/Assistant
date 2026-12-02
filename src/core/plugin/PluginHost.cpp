@@ -5,6 +5,8 @@
 #include "core/plugin/PluginExtensionRegistry.h"
 #include "core/plugin/PluginServices.h"
 
+#include "contract/IHostApi.h"
+
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -308,6 +310,45 @@ QObject *PluginHost::addExtension(const QString &pointId, const QVariantMap &dat
                            m_pluginId.toStdString(), m_lastError.toStdString());
     }
 
+    return handle;
+}
+
+QObject *PluginHost::addSearchProvider(const QString &id, const QString &title,
+                                       const QString &trigger, int priority,
+                                       const QJSValue &query)
+{
+    setLastError(QString());
+
+    if (!m_extensions) {
+        setLastError(QStringLiteral("宿主未提供扩展点"));
+        return nullptr;
+    }
+    if (id.trimmed().isEmpty() || title.trimmed().isEmpty()) {
+        setLastError(QStringLiteral("搜索源需要 id 与 title"));
+        return nullptr;
+    }
+    if (!query.isCallable()) {
+        setLastError(QStringLiteral("query 必须是一个函数"));
+        return nullptr;
+    }
+
+    QVariantMap data;
+    data.insert(QStringLiteral("id"), id);
+    data.insert(QStringLiteral("title"), title);
+    data.insert(QStringLiteral("trigger"), trigger);
+    data.insert(QStringLiteral("priority"), priority);
+    // QJSValue 是 metatype：放进 QVariant 后跨 QVariantMap 传递不会丢函数。
+    data.insert(QStringLiteral("query"), QVariant::fromValue(query));
+
+    QString error;
+    PluginDisposable *handle =
+        m_extensions->add(m_pluginId, QLatin1String(contract::extension::kSearchProviders),
+                          data, m_disposal, &error);
+    if (!handle) {
+        setLastError(error.isEmpty() ? QStringLiteral("搜索源注册失败") : error);
+        Logger::get().warn("plugin[{}]: addSearchProvider refused — {}",
+                           m_pluginId.toStdString(), m_lastError.toStdString());
+    }
     return handle;
 }
 

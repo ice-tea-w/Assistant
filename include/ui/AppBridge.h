@@ -49,6 +49,13 @@ public:
     /// Register an indexed application as a searchable/launchable result.
     void addApp(const QString &name, const QString &path);
 
+    /// 插件贡献的检索来源（M4 × A7）。
+    ///
+    /// 由 main.cpp 在插件加载/卸载、扩展点变化后**整体替换**：AppBridge 不追踪
+    /// 插件生命周期，也不持有插件对象——它只拿到已经包好的 provider。
+    /// 传空列表等于"现在没有插件来源"。
+    void setPluginProviders(const QList<std::shared_ptr<ISearchProvider>> &providers);
+
 signals:
     void searchResultsChanged();
     void statusTextChanged();
@@ -71,4 +78,6 @@ private:
     HistoryDatabase *m_historyDb = nullptr;
     FileIndex       *m_fileIndex = nullptr;
     std::vector<std::unique_ptr<ISearchProvider>> m_providers;
+    /// 插件来源单独存：可以整体换掉，且和内置来源的生命周期分开。
+    QList<std::shared_ptr<ISearchProvider>> m_pluginProviders;
 };

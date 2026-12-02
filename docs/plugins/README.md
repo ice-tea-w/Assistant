@@ -255,7 +255,7 @@ Item {
 |---|---|---|---|
 | `nav.pages` | `pageId`, `title`, `source` | ✅ 左侧导航 | 注册后立刻出现在导航里，点击进入你贡献的页面 |
 | `commands` | `id`, `title` | ✅ 插件详情页 | 在「插件市场 → 详情 → 提供的命令」里列出，可点「运行」执行你的 `run` |
-| `search.providers` | `id`, `title` | ❌ **暂无** | 保留给搜索融合层（A7）；现在注册了不会生效 |
+| `search.providers` | `id`, `title`, `query` | ✅ 搜索浮窗 | 输入时调用你的 `query(text, limit)`，返回的结果混进搜索列表（见 §4.5.1） |
 
 ```qml
 Component.onCompleted: {
@@ -281,6 +281,31 @@ Component.onCompleted: {
 - 撤销后消费者会收到通知（导航/命令列表立即刷新）；
 - **未知的扩展点不会被"宽容接受"**——拼错 id 会直接失败，避免注册了却永远不生效。
 
+#### 4.5.1 搜索源（`search.providers`）
+
+推荐用 typed 入口——它把 JS 函数直接存成 `QJSValue`，不会在 QVariant 转换里丢掉：
+
+```qml
+host.addSearchProvider("colors", "颜色", "#", 40, function (text, limit) {
+    // text = 搜索框里的全文；limit = 宿主建议条数（≤20）
+    return [{ title: "#FF8800", subtitle: "RGB 255,136,0", type: "plugin", score: 900 }]
+})
+```
+
+| 结果字段 | 必填 | 说明 |
+|---|---|---|
+| `title` | ✅ | 主标题（空字符串的结果会被丢弃） |
+| `subtitle` | | 副标题 |
+| `type` | | `plugin`（默认，纯展示）/ `url` / `file`（回车打开） |
+| `path` | | `type=url/file` 时的目标 |
+| `score` | | 0–1000，和内置结果一起排序 |
+| `priority` | | 同分时的次序（缺省用注册时给的 priority） |
+
+- `trigger` 非空时**只在查询以它开头才调用**（例子里是 `#`），避免每次按键都进插件；
+- **必须快**：`query()` 在 GUI 线程、每次输入都会调用；不要做 IO / 网络；
+- 返回 `[]` 表示"这次没有结果"，不是错误；
+- 插件卸载/停用后宿主自动摘掉这个来源（句柄在 disposal 组里）；
+- 目前**纯展示结果回车不做事**：插件动作（`run` 回调）还没进结果契约，下一步做。
 ### 4.6 服务注入（API 2）
 
 服务是宿主提供的**能力对象**，按名字取，同一插件内同一实例。
@@ -421,10 +446,10 @@ Rectangle {
 | 贡献点 | 现状 | 预计 |
 |---|---|---|
 | `contributes.commands`（**清单静态**写法） | 解析并保存，但没有消费方——这条静态路径不会被读 | 保持未启用；**改用运行时扩展点** `host.addExtension("commands", …)`（§4.5，已可用） |
-| `contributes.searchProviders` | 同上，且需要新的 `ISearchProvider` 扩展点 | 等搜索融合层（文件子系统 A7） |
+| `contributes.searchProviders`（**清单静态**写法） | 同上，静态路径没有消费方 | 用运行时 `host.addSearchProvider(...)`（§4.5.1，已可用） |
 | `contributes.settings.source` | 解析，没有设置页入口 | 后续版本 |
 
-现在能用的是：**导航页**（清单 `contributes.pages` 或运行时 `nav.pages`）、**命令**（运行时 `commands`）、**服务注入**、**生命周期回收**，以及 `host` 的全部基础能力。
+现在能用的是：**导航页**（清单 `contributes.pages` 或运行时 `nav.pages`）、**命令**（运行时 `commands`）、**搜索源**（`host.addSearchProvider`）、**服务注入**、**生命周期回收**，以及 `host` 的全部基础能力。
 
 ---
 
@@ -591,7 +616,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\plugin-pack.ps1 -Plu
 | 插件 | 分类 | 说明 | 演示的接口 |
 |---|---|---|---|
 | 文本工具 `com.assistant.texttools` | 工具/文本 | 大小写、去首尾空白、去重行、行反转、字数统计 | 页面 + `commands` 扩展点 |
-| 颜色工具 `com.assistant.colortools` | 工具/设计 | HEX↔RGB、滑块、随机色、复制 | **服务注入**（`clipboard`）+ `host.setting` |
+| 颜色工具 `com.assistant.colortools` | 工具/设计 | HEX↔RGB、随机色、复制；**搜索框输 `#rrggbb` 直接出 RGB** | **服务注入**（`clipboard`）+ **搜索源**（`search.providers`） |
 | 单位换算 `com.assistant.units` | 工具/换算 | 长度/重量/温度/数据量互转 | 页面 + `host.setting` |
 | 番茄钟 `com.assistant.pomodoro` | 效率 | 专注计时（1–180 分钟）、到点响铃（可选自定义音乐）、记住时长 | **`sound` 服务** + **`onDispose` 生命周期**（Timer 与声音自己清） |
 
@@ -627,6 +652,6 @@ $env:ASSISTANT_MARKET_URL = "https://你的域名/index.json"
 |---|---|---|---|
 | 2026-10 | 1 | 1 | 首版：`host` 6 属性 5 方法；页面贡献；zip 安装；`commands`/`searchProviders`/`settings` 保留未启用 |
 | 2026-11 | 1 | 1 | 新增 `host.apiVersion` 与 `engines.api`（两条轴分离）；契约常量落在 `include/contract/IHostApi.h` |
-| 2026-11 | 1 | **2** | **扩展点**（`nav.pages` / `commands` 有消费者，`search.providers` 仅声明）、**服务注入**（`settings`/`notify`/`logger`/`open`/`clipboard` + 清单 `inject` 门控）、**可回收生命周期**（注册句柄 + `onDispose`，卸载逆序回收） |
+| 2026-11 | 1 | **2** | **扩展点**（`nav.pages` / `commands` / `search.providers` 均有消费者）、**服务注入**（`settings`/`notify`/`logger`/`open`/`clipboard` + 清单 `inject` 门控）、**可回收生命周期**（注册句柄 + `onDispose`，卸载逆序回收） |
 
 **兼容承诺（预览期）**：`manifestVersion = 1` 下，`host` 的属性/方法只会**新增**，不会删除或改变语义。真要改语义会升 `manifestVersion`，旧插件会被拒绝加载并提示原因；只新增能力则升 `apiVersion`（插件用 `engines.api` 声明需求）。

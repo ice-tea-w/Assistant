@@ -200,8 +200,14 @@ void AppBridge::search(const QString &query)
         m_searchResults = m_allItems;          // 空查询不跑 provider
     } else {
         QVector<QList<SearchResult>> lists;
-        lists.reserve(static_cast<int>(m_providers.size()));
+        lists.reserve(static_cast<int>(m_providers.size())
+                      + static_cast<int>(m_pluginProviders.size()));
         for (const auto &provider : m_providers)
+            lists.append(provider->query(query, kPerProviderLimit));
+
+        // 插件来源：每个也自截 top-N，然后一起做 k-way merge。
+        // 插件 query 可能抛异常/很慢，但它在 GUI 线程上——所以约定里要求"快"。
+        for (const auto &provider : m_pluginProviders)
             lists.append(provider->query(query, kPerProviderLimit));
 
         m_searchResults = mergeTopK(lists, kMergedResultLimit);
@@ -385,6 +391,15 @@ void AppBridge::rebuildFileIndex()
     m_fileIndex->rebuild();
 }
 
+void AppBridge::setPluginProviders(const QList<std::shared_ptr<ISearchProvider>> &providers)
+{
+    m_pluginProviders = providers;
+
+    // 结果集变了：如果用户正停在某个查询上，立刻重跑一次，别让他手动再敲。
+    if (!m_lastQuery.isEmpty())
+        search(m_lastQuery);
+}
+
 void AppBridge::setFileIndex(FileIndex *index)
 {
     m_fileIndex = index;
@@ -438,6 +453,21 @@ void AppBridge::executeAction(const SearchResult &item)
 {
     bool ok = false;
     const QString &id = item.id;
+
+    if (item.type == SearchResult::Plugin) {
+        // 插件结果：目前只支持"带着可打开目标"的条目（url / file），
+        // 纯展示结果回车不做事——插件动作（run 回调）还没进契约。
+        if (!item.path.isEmpty()) {
+            const QUrl url(item.path);
+            const bool looksLikeUrl = url.isValid() && !url.scheme().isEmpty()
+                                      && url.scheme() != QLatin1String("file");
+            ok = looksLikeUrl ? QDesktopServices::openUrl(url)
+                              : QDesktopServices::openUrl(QUrl::fromLocalFile(item.path));
+        }
+        setStatus(ok ? QStringLiteral("已打开：%1").arg(item.title)
+                     : QStringLiteral("「%1」没有可执行动作").arg(item.title));
+        return;
+    }
 
     if (id == QStringLiteral("cmd://opencalculator")) {
         ok = QProcess::startDetached("calc.exe");

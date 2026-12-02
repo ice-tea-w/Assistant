@@ -1,6 +1,7 @@
 #include "core/plugin/PluginManager.h"
 
 #include "core/Logger.h"
+#include "core/plugin/JsSearchProvider.h"
 #include "core/plugin/PluginCatalog.h"
 #include "core/plugin/PluginInstaller.h"
 #include "core/plugin/PluginLoader.h"
@@ -70,10 +71,15 @@ PluginManager::PluginManager(PluginRegistry *registry, PluginLoader *loader, QOb
                          QStringLiteral("可执行命令"),
                          {QStringLiteral("id"), QStringLiteral("title")},
                          /*consumed=*/true);
+    // 搜索源有两个入口：直接 addExtension 传 QVariantMap，或（推荐）
+    // host.addSearchProvider(id, title, trigger, priority, query) ——
+    // 后者能可靠地把 JS 函数存下来（QJSValue 走 QVariant metatype），
+    // 前者在 QVariantMap 转换时可能丢掉函数。
     m_extensions.declare(QLatin1String(contract::extension::kSearchProviders),
                          QStringLiteral("搜索源"),
-                         {QStringLiteral("id"), QStringLiteral("title")},
-                         /*consumed=*/false);   // 等 A7 的 ISearchProvider
+                         {QStringLiteral("id"), QStringLiteral("title"),
+                          QStringLiteral("query")},
+                         /*consumed=*/true);
 
     // ---- 宿主服务（插件 API 2）----
     using namespace contract;
@@ -124,9 +130,17 @@ PluginManager::PluginManager(PluginRegistry *registry, PluginLoader *loader, QOb
         connect(m_loader, &PluginLoader::navigationChanged,
                 this, &PluginManager::navigationChanged);
         connect(m_loader, &PluginLoader::loaded, this,
-                [this](const QString &) { emit viewChanged(); });
+                [this](const QString &) {
+                    emit viewChanged();
+                    // 插件在 onCompleted 里注册搜索源时，isLoaded 还是 false，
+                    // 那一刻收集到的列表是空的；加载完成后必须再推一次。
+                    emit searchProvidersChanged();
+                });
         connect(m_loader, &PluginLoader::unloaded, this,
-                [this](const QString &) { emit viewChanged(); });
+                [this](const QString &) {
+                    emit viewChanged();
+                    emit searchProvidersChanged();
+                });
 
         // Plugin toasts are relayed verbatim; the UI decides the presentation.
         connect(m_loader, &PluginLoader::toastRequested, this,
@@ -146,6 +160,8 @@ PluginManager::PluginManager(PluginRegistry *registry, PluginLoader *loader, QOb
                 emit viewChanged();
                 if (pointId == QLatin1String(contract::extension::kNavPages))
                     emit navigationChanged();
+                if (pointId == QLatin1String(contract::extension::kSearchProviders))
+                    emit searchProvidersChanged();
             });
 }
 
@@ -858,6 +874,46 @@ QVariantList PluginManager::navigationEntries() const
     if (!m_loader)
         return {};
     return m_loader->navigationEntries();
+}
+
+// ---------------------------------------------------------------------------
+// search.providers（`search.providers` 扩展点的消费者，A7 的 ISearchProvider）
+// ---------------------------------------------------------------------------
+
+QList<std::shared_ptr<ISearchProvider>> PluginManager::searchProviders() const
+{
+    QList<std::shared_ptr<ISearchProvider>> out;
+    if (!m_loader)
+        return out;
+
+    const QVariantList contributed =
+        m_extensions.contributions(QLatin1String(contract::extension::kSearchProviders));
+
+    for (const QVariant &item : contributed) {
+        const QVariantMap row = item.toMap();
+        const QString pluginId = row.value(QStringLiteral("pluginId")).toString();
+        if (!m_loader->isLoaded(pluginId))
+            continue;
+
+        const QString id = row.value(QStringLiteral("id")).toString();
+        const QString title = row.value(QStringLiteral("title")).toString();
+
+        // 契约要求 query 是函数；不是函数的贡献直接跳过（并在加载期就该被拦）。
+        const QJSValue fn = row.value(QStringLiteral("query")).value<QJSValue>();
+        if (!fn.isCallable()) {
+            Logger::get().warn("plugin[{}]: search provider '{}' 没有 query 函数，已跳过",
+                               pluginId.toStdString(), id.toStdString());
+            continue;
+        }
+
+        out.append(std::make_shared<JsSearchProvider>(
+            QStringLiteral("plugin:%1:%2").arg(pluginId, id),
+            row.value(QStringLiteral("trigger")).toString(),
+            row.value(QStringLiteral("priority")).toInt(),
+            fn));
+    }
+
+    return out;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 {
     "schemaVersion":  1,
-    "generatedAt":  "2026-12-02T12:43:33Z",
+    "generatedAt":  "2026-12-02T13:22:24Z",
     "appMinVersion":  "0.3.0",
     "plugins":  [
                     {
@@ -32,7 +32,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T12:43:33Z"
+                        "updatedAt":  "2026-12-02T13:22:23Z"
                     },
                     {
                         "id":  "com.assistant.colortools",
@@ -52,10 +52,10 @@
 
                                         ],
                         "latest":  {
-                                       "version":  "1.0.0",
-                                       "url":  "qrc:/market/plugins/com.assistant.colortools-1.0.0.zip",
-                                       "sha256":  "eecc88b21b82152ea4c0fa42b076461f4e689c4466bbf2e256c6119963445bdc",
-                                       "size":  3721,
+                                       "version":  "1.1.0",
+                                       "url":  "qrc:/market/plugins/com.assistant.colortools-1.1.0.zip",
+                                       "sha256":  "989db8575b4bca2132c8746b0f79b9ba798a4350c8f3ca4cfc7923a7b6baa2e6",
+                                       "size":  4198,
                                        "minAppVersion":  ">=0.3.0",
                                        "changelog":  "需要插件 API >=2.0.0"
                                    },
@@ -63,7 +63,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T12:43:33Z"
+                        "updatedAt":  "2026-12-02T13:22:24Z"
                     },
                     {
                         "id":  "com.assistant.units",
@@ -94,7 +94,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T12:43:33Z"
+                        "updatedAt":  "2026-12-02T13:22:24Z"
                     },
                     {
                         "id":  "com.assistant.pomodoro",
@@ -124,7 +124,7 @@
 
                                      ],
                         "downloads":  0,
-                        "updatedAt":  "2026-12-02T12:43:33Z"
+                        "updatedAt":  "2026-12-02T13:22:24Z"
                     }
                 ]
 }

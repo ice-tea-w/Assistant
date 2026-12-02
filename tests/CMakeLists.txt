@@ -56,6 +56,7 @@ add_executable(assistant_core_tests
     ${REPO_ROOT}/src/core/plugin/PluginRegistry.cpp
     ${REPO_ROOT}/src/core/plugin/PluginHost.cpp
     ${REPO_ROOT}/src/core/plugin/PluginLoader.cpp
+    ${REPO_ROOT}/src/core/plugin/JsSearchProvider.cpp
     ${REPO_ROOT}/src/core/plugin/PluginManager.cpp
     ${REPO_ROOT}/src/core/plugin/PluginSpec.cpp
     ${REPO_ROOT}/src/core/plugin/PluginArchive.cpp

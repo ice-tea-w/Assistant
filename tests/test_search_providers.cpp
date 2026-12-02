@@ -15,12 +15,23 @@ class TestSearchProviders : public QObject
 {
     Q_OBJECT
 
+private:
+    static bool resultsContainPlugin(const AppBridge &bridge)
+    {
+        for (const QVariant &v : bridge.searchResults())
+            if (v.toMap().value(QStringLiteral("type")).toString() == QStringLiteral("plugin"))
+                return true;
+        return false;
+    }
+
 private slots:
     void emptyQueryReturnsDefaultList();
     void builtinMatchesByFuzzy();
     void calculatorWinsOnScore();
     void calculatorGatedWithoutOperator();
     void resultsAreSortedByScore();
+    void pluginProviderResultsMergeIn();
+    void pluginProviderCanBeReplaced();
 
 };
 
@@ -90,5 +101,62 @@ void TestSearchProviders::resultsAreSortedByScore()
     }
 }
 
+/// 插件来源：setPluginProviders 之后，插件的行必须真的混进结果，且类型是 plugin。
+void TestSearchProviders::pluginProviderResultsMergeIn()
+{
+    class FakeProvider : public ISearchProvider
+    {
+    public:
+        QString providerId() const override { return QStringLiteral("plugin:fake"); }
+        QList<SearchResult> query(const QString &text, int) override
+        {
+            SearchResult r;
+            r.id       = QStringLiteral("plugin:fake:1");
+            r.title    = QStringLiteral("插件结果 ") + text;
+            r.subtitle = QStringLiteral("来自测试 provider");
+            r.type     = SearchResult::Plugin;
+            r.score    = 1000;               // 比内置项高，必须排第一
+            return {r};
+        }
+    };
+
+    AppBridge bridge;
+    bridge.setPluginProviders({std::make_shared<FakeProvider>()});
+    bridge.search(QStringLiteral("颜色"));
+
+    const auto results = bridge.searchResults();
+    QVERIFY(!results.isEmpty());
+    QCOMPARE(results.first().toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("插件结果 颜色"));
+    QCOMPARE(results.first().toMap().value(QStringLiteral("type")).toString(),
+             QStringLiteral("plugin"));
+}
+
+/// 传空列表 = 插件被卸载/停用：结果里不能再有 plugin 行。
+void TestSearchProviders::pluginProviderCanBeReplaced()
+{
+    class FakeProvider : public ISearchProvider
+    {
+    public:
+        QString providerId() const override { return QStringLiteral("plugin:fake"); }
+        QList<SearchResult> query(const QString &, int) override
+        {
+            SearchResult r;
+            r.title = QStringLiteral("插件结果");
+            r.type  = SearchResult::Plugin;
+            r.score = 1000;
+            return {r};
+        }
+    };
+
+    AppBridge bridge;
+    bridge.setPluginProviders({std::make_shared<FakeProvider>()});
+    bridge.search(QStringLiteral("任意"));
+    QVERIFY(resultsContainPlugin(bridge));
+
+    bridge.setPluginProviders({});
+    bridge.search(QStringLiteral("任意"));
+    QVERIFY(!resultsContainPlugin(bridge));
+}
 QTEST_GUILESS_MAIN(TestSearchProviders)
 #include "test_search_providers.moc"

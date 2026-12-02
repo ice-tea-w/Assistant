@@ -117,6 +117,19 @@ public:
     /// payload misses a required key.
     Q_INVOKABLE QObject *addExtension(const QString &pointId, const QVariantMap &data);
 
+    /// 注册一个搜索源（`search.providers` 的 typed 入口）。
+    ///
+    /// 为什么单独开一个方法：QML 的 JS 对象转成 QVariantMap 时，函数属性未必
+    /// 能原样保留；这里的 @p query 以 QJSValue 直接进 QVariant（QJSValue 是
+    /// metatype），跨层不丢。query 签名 `function(text, limit) -> Array`。
+    ///
+    ///   host.addSearchProvider("colors", "颜色", "#", 40, function (text, limit) {
+    ///       return [{ title: "#ff8800", subtitle: "RGB 255,136,0" }]
+    ///   })
+    Q_INVOKABLE QObject *addSearchProvider(const QString &id, const QString &title,
+                                           const QString &trigger, int priority,
+                                           const QJSValue &query);
+
     /// Withdraw everything this plugin contributed to @p pointId.
     /// @return how many were removed
     Q_INVOKABLE int clearExtensions(const QString &pointId);

@@ -351,6 +351,16 @@ int main(int argc, char *argv[])
     // 想接真服务器：设环境变量 ASSISTANT_MARKET_URL 指向一个 index.json。
     pluginCatalog.setMarketUrl(qEnvironmentVariable("ASSISTANT_MARKET_URL"));
 
+    // ---- 插件 → 搜索框（M4 × A7）----
+    // 插件可以贡献 `search.providers`；PluginManager 把贡献包成 ISearchProvider，
+    // 这里整体推给 AppBridge 的 k-way merge。插件卸载/停用后列表自动变短。
+    auto syncPluginSearchProviders = [&]() {
+        backend.setPluginProviders(pluginManager.searchProviders());
+    };
+    QObject::connect(&pluginManager, &PluginManager::searchProvidersChanged,
+                     &backend, syncPluginSearchProviders);
+    syncPluginSearchProviders();   // 启动时可能已有插件在注册（加载顺序靠后，这里先置空）
+
     InboxBridge inboxBridge(&downloadsDb, &ingest);
     inboxBridge.setTodoDatabase(&todoDb);
     inboxBridge.setClipboardDatabase(&clipDb);
