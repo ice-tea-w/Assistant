@@ -4,9 +4,10 @@
 
 #include <QVariantMap>
 
-AccountBridge::AccountBridge(Account::Client *client, QObject *parent)
+AccountBridge::AccountBridge(Account::Client *client, int defaultPort, QObject *parent)
     : QObject(parent)
     , m_client(client)
+    , m_defaultPort(defaultPort > 0 ? defaultPort : 45871)
 {
     if (!m_client)
         return;
@@ -16,6 +17,8 @@ AccountBridge::AccountBridge(Account::Client *client, QObject *parent)
         m_status = QStringLiteral("已登录");
         emit stateChanged();
         emit loginSucceeded(m_client->email());
+        // 上报本机同步端口：对端才知道该连哪儿。IP 由服务端从 TCP 对端取。
+        m_client->reportAddress(m_defaultPort);
         m_client->fetchDevices();
     });
     connect(m_client, &Account::Client::authFailed, this,
@@ -39,6 +42,7 @@ AccountBridge::AccountBridge(Account::Client *client, QObject *parent)
     connect(m_client, &Account::Client::sessionRestored, this, [this] {
         m_status = QStringLiteral("已登录");
         emit stateChanged();
+        m_client->reportAddress(m_defaultPort);
         m_client->fetchDevices();
     });
     connect(m_client, &Account::Client::sessionLost, this,
@@ -140,9 +144,13 @@ QString AccountBridge::addressAt(int index) const
 
     const QVariantMap device = m_devices.at(index).toMap();
     const QString ip = device.value(QStringLiteral("lastIp")).toString();
-    const int port = device.value(QStringLiteral("lastPort")).toInt();
-    if (ip.isEmpty() || port <= 0)
+    if (ip.isEmpty())
         return {};
+
+    // 端口以服务端记录为准；设备还没上报过端口时用本机配置的默认端口——
+    // 两边跑的是同一个程序，默认端口一致，这样"填入"在首次登录后就可点。
+    const int reported = device.value(QStringLiteral("lastPort")).toInt();
+    const int port = reported > 0 ? reported : m_defaultPort;
 
     // IPv6 字面量要加方括号，否则 host:port 会被解析坏。
     if (ip.contains(QLatin1Char(':')) && !ip.startsWith(QLatin1Char('[')))

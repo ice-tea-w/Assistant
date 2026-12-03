@@ -143,7 +143,8 @@ AppCard {
                         }
 
                         Text {
-                            text: (modelData.lastIp || "—") + ":" + (modelData.lastPort || 0)
+                            text: account.addressAt(index).length > 0
+                                  ? account.addressAt(index) : "—"
                             color: Style.text3
                             font.pixelSize: Style.fontMicro
                             font.family: Style.fontFamily
@@ -153,7 +154,9 @@ AppCard {
                             text: "填入"
                             variant: "soft"
                             small: true
-                            enabled: (modelData.lastPort || 0) > 0
+                            // 端口没上报时 addressAt 会用默认端口兜底，
+                            // 所以这里只看地址是否可用，不再依赖 lastPort。
+                            enabled: account.addressAt(index).length > 0
                             onClicked: root.addressPicked(account.addressAt(index))
                         }
                     }

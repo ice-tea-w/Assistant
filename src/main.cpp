@@ -123,7 +123,7 @@ int main(int argc, char *argv[])
     accountClient.useBundledCa();
     accountClient.setServerUrl(QUrl(qEnvironmentVariable(
         "ASSISTANT_ACCOUNT_URL", "https://223.4.210.31:8443")));
-    AccountBridge accountBridge(&accountClient);
+    AccountBridge accountBridge(&accountClient, config.syncPort());
 
     // ---- 下载接管（Phase C：收件箱）----
     // 权威库：downloads.db（独立连接 `downloads`）。收件箱是索引根之一，

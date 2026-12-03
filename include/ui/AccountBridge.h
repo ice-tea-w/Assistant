@@ -21,7 +21,8 @@ class AccountBridge : public QObject
     Q_PROPERTY(QVariantList devices   READ devices   NOTIFY devicesChanged)
 
 public:
-    explicit AccountBridge(Account::Client *client, QObject *parent = nullptr);
+    explicit AccountBridge(Account::Client *client, int defaultPort = 45871,
+                           QObject *parent = nullptr);
 
     bool         loggedIn() const;
     QString      email() const;
@@ -48,6 +49,7 @@ signals:
 
 private:
     Account::Client *m_client = nullptr;
+    int              m_defaultPort = 45871;
     QString          m_status;
     bool             m_busy = false;
     QVariantList     m_devices;
