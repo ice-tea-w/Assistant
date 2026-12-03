@@ -25,10 +25,12 @@ jobs:
       - uses: actions/checkout@v4
 
       # 预编译 Qt，避免在 CI 里从源码构建 Qt（本地仍可用 vcpkg 的 Qt）
+      # 注意：6.11.x 不在 Qt 公开仓库里（qt6_6111/Updates.xml 是 404），
+      # CI 必须用公开可下载的版本；本机 vcpkg 的 6.11.1 不影响这里。
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: "6.11.1"
+          version: "6.10.2"
           arch: win64_msvc2022_64
           # qtbase / qtdeclarative / qtsvg 在 Qt 6 的基础包里，不写进 modules
           # （写成 addon 会 404）；Quick 依赖的 ShaderTools 是独立 addon
