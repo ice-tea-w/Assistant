@@ -76,3 +76,12 @@ docs/slides/check_deck_*.py
 
 # 本地演示/打包产物
 dist/
+
+# Go 工具链与缓存（本机默认 GOPATH 不可写，故落在仓库内；不进版本控制）
+tools/
+
+# Go 账号服务的本地数据（真实凭据库绝不入库）
+server/account/*.db
+server/account/*.db-wal
+server/account/*.db-shm
+server/account/_smoke/
