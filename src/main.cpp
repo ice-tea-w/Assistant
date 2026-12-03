@@ -38,6 +38,8 @@
 #include "core/plugin/PluginManager.h"
 #include "core/plugin/PluginRegistry.h"
 #include "ui/SyncBridge.h"
+#include "core/net/AccountClient.h"
+#include "ui/AccountBridge.h"
 
 // CMake 通过 target_compile_definitions 注入（project VERSION）
 #ifndef APP_VERSION
@@ -83,6 +85,7 @@ int main(int argc, char *argv[])
                      + "/logs";
     Logger::init(logDir.toStdString(), config.logLevel().toStdString());
     Logger::get().info("Assistant v{} starting", APP_VERSION);
+    Logger::get().info("argv: {}", QCoreApplication::arguments().join(QLatin1Char(' ')).toStdString());
 
     // ---- database ----
     HistoryDatabase historyDb;
@@ -111,6 +114,16 @@ int main(int argc, char *argv[])
     SyncBridge syncBridge;
     syncBridge.setConfigManager(&config);
     syncBridge.init(dbDir + "/sync.db");
+
+    // ---- 账号（A8）：只做身份与设备名册，不参与同步传输 ----
+    // 凭据用 DPAPI 加密后落 account.bin，只绑定当前 Windows 用户。
+    Account::TokenStore accountStore(dbDir + "/account.bin");
+    Account::Client     accountClient;
+    accountClient.setTokenStore(&accountStore);
+    accountClient.useBundledCa();
+    accountClient.setServerUrl(QUrl(qEnvironmentVariable(
+        "ASSISTANT_ACCOUNT_URL", "https://223.4.210.31:8443")));
+    AccountBridge accountBridge(&accountClient);
 
     // ---- 下载接管（Phase C：收件箱）----
     // 权威库：downloads.db（独立连接 `downloads`）。收件箱是索引根之一，
@@ -271,7 +284,20 @@ int main(int argc, char *argv[])
     panel.setConfigManager(&config);
     panel.setHotkeyManager(&hotkey);
 
+    // QML 警告默认走 stderr / OutputDebugString；WIN32 程序没有控制台，
+    // 加载失败会变成"窗口不出现但不报错"。接进日志才查得到。
+    const auto logQmlWarnings = [](QQmlApplicationEngine *eng, const char *tag) {
+        QObject::connect(eng, &QQmlApplicationEngine::warnings,
+                         [tag](const QList<QQmlError> &warnings) {
+                             for (const QQmlError &warning : warnings) {
+                                 Logger::get().error("QML[{}]: {}", tag,
+                                                     warning.toString().toStdString());
+                             }
+                         });
+    };
+
     QQmlApplicationEngine engine;
+    logQmlWarnings(&engine, "search");
 
     // ---- expose objects to QML ----
     engine.rootContext()->setContextProperty("backend", &backend);
@@ -373,11 +399,13 @@ int main(int argc, char *argv[])
     MetricsBridge metricsBridge(dbDir);
     SecurityBridge security;
     QQmlApplicationEngine panelEngine;
+    logQmlWarnings(&panelEngine, "panel");
     panelEngine.rootContext()->setContextProperty("config", &config);
     // 主面板也要用 backend：设置页「重建文件索引」是 AppBridge 的 Q_INVOKABLE
     panelEngine.rootContext()->setContextProperty("backend", &backend);
     panelEngine.rootContext()->setContextProperty("panel", &panel);
     panelEngine.rootContext()->setContextProperty("sync", &syncBridge);
+    panelEngine.rootContext()->setContextProperty("account", &accountBridge);
     panelEngine.rootContext()->setContextProperty("inbox", &inboxBridge);
     panelEngine.rootContext()->setContextProperty("metrics", &metricsBridge);
     panelEngine.rootContext()->setContextProperty("security", &security);
@@ -389,6 +417,8 @@ int main(int argc, char *argv[])
     pluginManager.setEngine(&panelEngine);
 
     panelEngine.load(QUrl(QStringLiteral("qrc:/qml/MainPanel.qml")));
+    if (panelEngine.rootObjects().isEmpty())
+        Logger::get().error("MainPanel.qml 加载失败：rootObjects 为空");
     // 安全中心首屏不抢启动：延迟刷新；Python 缺失时静默降级。
     QTimer::singleShot(800, &security, &SecurityBridge::refresh);
 
@@ -405,6 +435,9 @@ int main(int argc, char *argv[])
     // 🏠 按钮 / 托盘「主面板」 → 显示主面板 + 隐藏搜索浮窗
     // （第二个实例抢不到全局热键，托盘菜单是它打开主面板的唯一入口）
     auto showMainPanel = [&]() {
+        Logger::get().info("showMainPanel: window={} visible={}",
+                           panelWindow != nullptr,
+                           panelWindow ? panelWindow->isVisible() : false);
         if (panelWindow) {
             panelWindow->show();
             panelWindow->raise();
@@ -419,6 +452,8 @@ int main(int argc, char *argv[])
     // 附加 --page=N 可直接打开指定页（0 待办 / 1 记事本 / 2 剪贴板 / 3 最近下载 /
     // 4 设备同步 / 5 数据看板 / 6 设置 / 7 插件市场 / 8 安全中心）。主面板导航用 key，不再用索引。
     if (qApp->arguments().contains(QStringLiteral("--show-panel"))) {
+        Logger::get().info("--show-panel：400ms 后显示主面板（panelWindow={}）",
+                           panelWindow != nullptr);
         QTimer::singleShot(400, &app, [&]() {
             static const char *kPageKeys[] = { "todo", "notes", "clip", "downloads",
                                                "sync", "insight", "settings", "plugins",
@@ -436,6 +471,9 @@ int main(int argc, char *argv[])
     }
 
     tray.init();
+
+    // 有保存的凭据就后台续期；没有时 restoreSession 静默返回，UI 保持"未登录"。
+    QTimer::singleShot(900, &accountClient, &Account::Client::restoreSession);
 
     const int exitCode = app.exec();
 

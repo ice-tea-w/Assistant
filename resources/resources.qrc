@@ -28,6 +28,7 @@
         <file>qml/components/AppComboBox.qml</file>
         <file>qml/components/AppScrollBar.qml</file>
         <file>qml/components/AppToast.qml</file>
+        <file>qml/components/AccountCard.qml</file>
         <file>qml/components/KpiCard.qml</file>
         <file>qml/components/DonutChart.qml</file>
         <file>qml/components/StackedBarChart.qml</file>
@@ -41,5 +42,6 @@
         <file>market/plugins/com.assistant.units-1.1.0.zip</file>
         <file>market/plugins/com.assistant.pomodoro-1.3.0.zip</file>
         <!-- market-plugins:end -->
+        <file>certs/account-ca.crt</file>
     </qresource>
 </RCC>

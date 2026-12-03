@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Assistant VERSION 0.3.0 LANGUAGES CXX)
+project(Assistant VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -429,6 +429,23 @@ target_link_libraries(assistant_net_auth_tests PRIVATE Qt6::Core Qt6::Test)
 
 add_test(NAME net_auth COMMAND assistant_net_auth_tests)
 set_tests_properties(net_auth PROPERTIES
+    ENVIRONMENT "PATH=${VCPKG_BIN_DIR};${VCPKG_DBG_BIN_DIR};$ENV{PATH}")
+
+# ---- A8：账号客户端（DPAPI 凭据 + TLS 固定）----
+add_executable(assistant_account_tests
+    tests/test_account_client.cpp
+    # Q_OBJECT 头必须列进目标源，否则 AUTOMOC 不会为它生成 moc
+    include/core/net/AccountClient.h
+    src/core/net/AccountClient.cpp
+    src/core/net/Identity.cpp
+)
+target_include_directories(assistant_account_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(assistant_account_tests PRIVATE
+    Qt6::Core Qt6::Network Qt6::Test
+    bcrypt crypt32)
+
+add_test(NAME account_client COMMAND assistant_account_tests)
+set_tests_properties(account_client PROPERTIES
     ENVIRONMENT "PATH=${VCPKG_BIN_DIR};${VCPKG_DBG_BIN_DIR};$ENV{PATH}")
 
 # ---- N2：SyncServer（认证 + List 分页，回环客户端驱动）----

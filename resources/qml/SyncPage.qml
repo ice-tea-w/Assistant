@@ -43,6 +43,12 @@ Rectangle {
                 }
             }
 
+            // ---- 账号（A8）：登录后可直接把同账号设备的地址填进下方配对框 ----
+            AccountCard {
+                Layout.fillWidth: true
+                onAddressPicked: function(address) { peerField.text = address }
+            }
+
             // ---- 状态 ----
             AppCard {
                 Layout.fillWidth: true
