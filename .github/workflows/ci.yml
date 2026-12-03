@@ -39,6 +39,14 @@ jobs:
           modules: "qtshadertools"
           cache: true
 
+      # ctest 的 ENVIRONMENT 属性会用 Configure 时的 $ENV{PATH} 覆盖测试进程的 PATH。
+      # Qt 的 bin 不在里面的话，所有测试 exe 都会以 0xc0000135
+      # （STATUS_DLL_NOT_FOUND）退出——必须在 Configure 之前写进 GITHUB_PATH。
+      - name: Add Qt to PATH
+        shell: pwsh
+        run: |
+          "$env:QT_ROOT_DIR\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
       - name: Bootstrap vcpkg
         shell: pwsh
         run: |
