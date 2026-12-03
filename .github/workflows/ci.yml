@@ -17,8 +17,10 @@ env:
 
 jobs:
   windows:
-    name: Windows x64 / MSVC 2022 / Qt 6.11
-    runs-on: windows-latest
+    name: Windows x64 / MSVC 2022 / Qt 6.10
+    # 固定 2022：windows-latest 已切到 Windows Server 2025，
+    # CMake 的 VS 生成器在那里探测不到实例（could not find any instance of Visual Studio）。
+    runs-on: windows-2022
     timeout-minutes: 60
 
     steps:
