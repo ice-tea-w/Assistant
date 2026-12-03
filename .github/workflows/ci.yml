@@ -80,4 +80,11 @@ jobs:
       # （docs/devlog/2026-11-12.md），先排除，其余全跑
       - name: Test
         shell: pwsh
-        run: ctest --test-dir $env:BUILD_DIR -C Release --output-on-failure -E "net_tls"
+        run: |
+          # ctest 的 ENVIRONMENT 属性会把测试进程的 PATH 覆盖成 Configure 时的
+          # 值，Qt 的 bin 不在里面 → 所有测试 exe 以 0xc0000135 退出。
+          # 不跟 PATH 较劲：把 DLL 直接放到测试 exe 旁边（同目录优先）。
+          $bin = Join-Path $env:BUILD_DIR 'Release'
+          Copy-Item "$env:QT_ROOT_DIR\bin\*.dll" $bin -Force -ErrorAction SilentlyContinue
+          Copy-Item "$env:VCPKG_ROOT\installed\x64-windows\bin\*.dll" $bin -Force -ErrorAction SilentlyContinue
+          ctest --test-dir $env:BUILD_DIR -C Release --output-on-failure -E "net_tls"
