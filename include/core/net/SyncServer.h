@@ -73,6 +73,16 @@ public:
     void setDeliveryRoot(const QString &absPath);
     QString deliveryRoot() const;
 
+    /// 发件箱（`_outbox/<收件设备>/…`）的落地目录：主机暂存"要给别人"的文件，
+    /// 等对方连上来自己取（客户端不监听，主机推不过去）。
+    void setOutboxRoot(const QString &absPath);
+    QString outboxRoot() const;
+
+    /// 本机 deviceId：配对结果里带上它，对方才能在自己的 devices 表里记下这台主机，
+    /// 从而认证主机反连过来的连接。
+    void setDeviceId(const QString &deviceId);
+    QString deviceId() const;
+
     /// 已认证成功的连接数（测试与界面用）。
     int readyConnections() const;
 
@@ -103,6 +113,9 @@ public:
 
 signals:
     void clientAuthenticated(const QString &deviceId);
+    /// 认证通过的设备自报的可达地址（观察到的 IP + 它自己上报的监听端口），
+    /// 供上层落库：下次要主动给对方发东西时用这个地址反连。
+    void peerReachable(const QString &deviceId, const QString &address, quint16 port);
     void authFailed(const QString &deviceId);
     void devicePaired(const QString &deviceId);
 
@@ -135,10 +148,19 @@ private:
 
     /// 实际生效的投递目录：设过就用设的，没设退回第一个根
     QString effectiveDeliveryRoot() const;
+    /// 实际生效的发件箱目录：设过就用设的，没设就用「投递目录下 `.outbox`」
+    QString effectiveOutboxRoot() const;
 
     bool isPeerLocked(const QString &peer) const;
     void recordAuthFailure(const QString &peer);
     void clearAuthFailures(const QString &peer);
+
+    // ---- 写会话锁（设计 §3.5）：同一时刻只允许一台设备跑一轮同步 ----
+    void handleLock(Connection &conn, const struct Frame &frame);
+    void handleUnlock(Connection &conn, const struct Frame &frame);
+    /// 持锁者的连接是否还活着 + TTL 是否没过；过期就当锁没了
+    bool lockExpired() const;
+    void releaseLock();
 
     QString indexPath() const;
     void loadIndex();
@@ -163,8 +185,19 @@ private:
     QString                      m_sharedRoot;
     /// 投递箱落地目录（空 = 退回第一个根）
     QString                      m_deliveryRoot;
+    /// 发件箱落地目录（空 = 投递目录下的 `.outbox`）
+    QString                      m_outboxRoot;
+    /// 本机 deviceId（交给配对成功的对方）
+    QString                      m_deviceId;
     QString                      m_lastError;
     QHash<QSslSocket *, std::shared_ptr<Connection>> m_connections;
+
+    /// 独占写会话的持有者与到期时间（毫秒）。holder 为空 = 没人持锁。
+    QString                      m_lockHolder;
+    QSslSocket                  *m_lockSocket = nullptr;
+    qint64                       m_lockDeadlineMs = 0;
+    /// 一轮同步最长的时间预算，Ping 会续租
+    int                          m_lockTtlMs = 120 * 1000;
 
     /// `.assistant-sync/index.json` 的内存镜像：relPath → size/mtime/hash。
     /// 命中条件是 size + mtime 都没变（与 FolderTransport 的 manifest 同一套失效规则）。

@@ -134,6 +134,14 @@ bool SyncBridge::init(const QString &dbPath)
     }
     if (m_deviceName.isEmpty())
         m_deviceName = QSysInfo::machineHostName();
+
+    // 直连是 pull 模型：本机没动、对端动了，只有定时兜底才看得见。
+    // 老配置里这个值是 0（关闭），用户会以为"自动同步没生效"，所以配对过就默认给 1 分钟。
+    if (m_config && m_intervalMinutes <= 0 && hasPeerCredentials()) {
+        m_intervalMinutes = 1;
+        m_config->setSyncAutoIntervalMinutes(m_intervalMinutes);
+        Logger::get().info("SyncBridge: 自动同步间隔原为关闭，已默认改为 1 分钟");
+    }
     m_autoSync = m_intervalMinutes > 0;
 
     // 对端名：首次同步后从共享清单里读出来，启动时先空着
@@ -146,6 +154,13 @@ bool SyncBridge::init(const QString &dbPath)
     ensureDeviceId();
     refreshPairedDevices();
     startWatchers();
+
+    // 对称连接的前提：两边都得监听。以前只有"主机"才点这个按钮，结果主机
+    // 永远没有对方的可达地址，只能干等。这里有同步根就自动开监听（端口占用时
+    // 会在 netStatus 里报出来，不影响其它功能）。
+    if (!m_roots.isEmpty() && !m_netRunning)
+        startNetServer();
+
     setStatus(m_roots.isEmpty() || !hasPeerCredentials()
                   ? QStringLiteral("请先添加要同步的文件夹，并与主机配对")
                   : QStringLiteral("尚未同步"));
@@ -613,6 +628,106 @@ QString SyncBridge::pairStatus() const
         .arg(m_config->syncPort());
 }
 
+QVariantList SyncBridge::remoteRoots() const
+{
+    return m_remoteRoots;
+}
+
+QString SyncBridge::remoteRootsHint() const
+{
+    return m_remoteRootsHint;
+}
+
+void SyncBridge::refreshRemoteRoots()
+{
+    if (!m_config || !hasPeerCredentials())
+        return;
+
+    Sync::Net::NetPeer peer;
+    if (!peerForDelivery(&peer))
+        return;
+
+    setSendStatus(QStringLiteral("正在读取对端的同步范围…"));
+    auto *worker = QThread::create([this, peer] {
+        Sync::Net::NetTransport transport(peer);
+        const bool ok = transport.probe();   // 认证通过后 HelloAck 里就有 roots
+        QList<Sync::Net::NetTransport::RemoteRoot> roots;
+        QString error;
+        if (ok) {
+            roots = transport.remoteRoots();
+        } else {
+            error = transport.lastError();
+        }
+        QMetaObject::invokeMethod(this, [this, ok, roots, error] {
+            if (!ok) {
+                m_remoteRoots.clear();
+                m_remoteRootsHint = QStringLiteral("读取对端文件夹失败：%1").arg(error);
+                emit remoteRootsChanged();
+                return;
+            }
+            QVariantList list;
+            QStringList parts;
+            for (const auto &root : roots) {
+                QVariantMap item;
+                item.insert(QStringLiteral("alias"), root.alias);
+                item.insert(QStringLiteral("name"), root.name);
+                list.append(item);
+                parts << (root.alias.isEmpty() ? root.name
+                                               : QStringLiteral("%1（%2）").arg(root.alias, root.name));
+            }
+            m_remoteRoots = list;
+            m_remoteRootsHint = parts.isEmpty()
+                                    ? QStringLiteral("对端没有开放任何文件夹")
+                                    : QStringLiteral("对端开放：%1").arg(parts.join(QStringLiteral("、")));
+            emit remoteRootsChanged();
+            if (m_alignAfterPairing) {
+                m_alignAfterPairing = false;
+                setSendStatus(alignAliasesToRemote());
+            } else {
+                setSendStatus(QStringLiteral("已读取对端的同步范围"));
+            }
+        }, Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, this, [worker] { worker->deleteLater(); });
+    worker->start();
+}
+
+QString SyncBridge::alignAliasesToRemote()
+{
+    if (m_remoteRoots.isEmpty())
+        return QStringLiteral("先「读取对端文件夹」再对齐");
+    if (m_roots.isEmpty())
+        return QStringLiteral("本机还没有同步范围可对齐");
+
+    int changed = 0;
+    for (int i = 0; i < m_roots.size(); ++i) {
+        QVariantMap root = m_roots.at(i).toMap();
+        const QString localName = QFileInfo(root.value(QStringLiteral("localPath")).toString()).fileName();
+        for (const QVariant &raw : m_remoteRoots) {
+            const QVariantMap remote = raw.toMap();
+            // 按目录名匹配：两边叫同一个文件夹，才是同一个逻辑范围
+            if (remote.value(QStringLiteral("name")).toString().compare(localName, Qt::CaseInsensitive) != 0)
+                continue;
+            const QString alias = remote.value(QStringLiteral("alias")).toString();
+            if (root.value(QStringLiteral("alias")).toString() == alias)
+                break;
+            root.insert(QStringLiteral("alias"), alias);
+            m_roots[i] = root;
+            ++changed;
+            break;
+        }
+    }
+
+    if (changed > 0) {
+        if (m_config)
+            m_config->setSyncRoots(m_roots);
+        emit rootsChanged();
+        refreshChannel();
+        return QStringLiteral("已按对端对齐 %1 个别名").arg(changed);
+    }
+    return QStringLiteral("别名已经一致，不用改");
+}
+
 void SyncBridge::refreshPairState()
 {
     if (!m_config)
@@ -733,10 +848,12 @@ void SyncBridge::startNetServer()
     // 投递直接落进收件箱：对端 push `_inbox/<发送者>/<文件>`，服务端就写到收件箱里，
     // 不再先攒在同步根下面等人来领（那样用户会在自己的同步范围里看到异物）。
     const QString deliveryRoot = inboxPath();
+    const QString outboxRoot   = outboxDir();
+    const QString myDeviceId   = ensureDeviceId();
     m_netRunning = true;
     setNetStatus(QStringLiteral("正在监听 %1 端口…").arg(wantPort));
 
-    m_netThread = QThread::create([this, identity, roots, wantPort, deliveryRoot] {
+    m_netThread = QThread::create([this, identity, roots, wantPort, deliveryRoot, outboxRoot, myDeviceId] {
         auto *server = new Sync::Net::SyncServer(identity, [this](const QString &deviceId) {
             QMutexLocker locker(&m_netMutex);
             return m_netSecrets.value(deviceId);
@@ -764,6 +881,20 @@ void SyncBridge::startNetServer()
         });
 
         server->setDeliveryRoot(deliveryRoot);
+        server->setOutboxRoot(outboxRoot);
+        server->setDeviceId(myDeviceId);   // 配对结果里交给对方，供它反连时认证
+
+        // 认证通过的设备会自报监听端口：把"我看到的地址 + 它的端口"落库，
+        // 之后这台机器就能反过来连它（主机→客户端）。
+        QObject::connect(server, &Sync::Net::SyncServer::peerReachable, this,
+                         [this](const QString &deviceId, const QString &address, quint16 port) {
+                             if (!m_db.updateDeviceEndpoint(deviceId, address, port))
+                                 return;
+                             Logger::get().info("SyncBridge: 设备 {} 可达地址 {}:{}",
+                                                deviceId.toStdString(), address.toStdString(),
+                                                int(port));
+                             refreshPairedDevices();
+                         }, Qt::QueuedConnection);
 
         if (!server->listen(wantPort, roots)) {
             const QString err = server->lastError();
@@ -785,6 +916,7 @@ void SyncBridge::startNetServer()
         const QString fingerprint = identity.fingerprint;
         QMetaObject::invokeMethod(this, [this, actualPort, fingerprint] {
             m_netAddresses = addressCandidates(actualPort);
+            m_netListenPort = actualPort;   // 后续 Hello 会把它报给对端，用于反向连接
             const QString host = localIpv4().isEmpty() ? m_deviceName : localIpv4();
             m_netAddress = QStringLiteral("%1:%2").arg(host).arg(actualPort);
             setNetStatus(QStringLiteral("正在监听 %1 · 本机指纹 %2")
@@ -1034,8 +1166,29 @@ void SyncBridge::pairWithPeer(const QString &address, const QString &code)
             m_config->setSyncPort(int(peer.port));
             m_config->setSyncPeerFingerprint(outcome.serverFingerprint);
             m_config->setSyncPeerSecret(QString::fromLatin1(outcome.deviceSecret.toBase64()));
+
+            // 反向认证的前提：本机也要记一条"主机"，否则主机反连回来时认不出它
+            if (!outcome.hostDeviceId.isEmpty() && !outcome.deviceSecret.isEmpty()) {
+                DeviceRecord hostRec;
+                hostRec.deviceId    = outcome.hostDeviceId;
+                hostRec.fingerprint = outcome.serverFingerprint;
+                hostRec.secret      = outcome.deviceSecret;
+                hostRec.pairedAt    = QDateTime::currentSecsSinceEpoch();
+                hostRec.lastSeenAt  = hostRec.pairedAt;
+                m_db.upsertDevice(hostRec);
+                {
+                    QMutexLocker locker(&m_netMutex);
+                    m_netSecrets.insert(hostRec.deviceId, hostRec.secret);
+                }
+                refreshPairedDevices();
+            }
+
             setNetStatus(QStringLiteral("已配对到 %1:%2，同步会走直连").arg(peer.host).arg(peer.port));
             emit pairingFinished(true, QStringLiteral("配对成功"));
+            // 配对完顺手把对端开放了哪些文件夹读回来，并直接对齐别名：
+            // 这两步本来要用户点两下，能自动就不该让人点
+            m_alignAfterPairing = true;
+            refreshRemoteRoots();
         }, Qt::QueuedConnection);
     });
     connect(worker, &QThread::finished, this, [worker] { worker->deleteLater(); });
@@ -1088,7 +1241,26 @@ bool SyncBridge::peerForDelivery(Sync::Net::NetPeer *peer) const
     peer->expectedFingerprint = m_config->syncPeerFingerprint();
     peer->deviceSecret        = QByteArray::fromBase64(m_config->syncPeerSecret().toLatin1());
     peer->deviceId            = const_cast<SyncBridge *>(this)->ensureDeviceId();
+    peer->localListenPort     = m_netListenPort;
     return !peer->deviceSecret.isEmpty();
+}
+
+bool SyncBridge::peerForDevice(const QString &deviceId, Sync::Net::NetPeer *peer) const
+{
+    if (!peer || deviceId.isEmpty())
+        return false;
+
+    const std::optional<DeviceRecord> rec = m_db.device(deviceId);
+    if (!rec || rec->lastAddress.isEmpty() || rec->lastPort == 0 || rec->secret.isEmpty())
+        return false;
+
+    peer->host                = rec->lastAddress;
+    peer->port                = rec->lastPort;
+    peer->expectedFingerprint = rec->fingerprint;
+    peer->deviceSecret        = rec->secret;
+    peer->deviceId            = const_cast<SyncBridge *>(this)->ensureDeviceId();
+    peer->localListenPort     = m_netListenPort;
+    return true;
 }
 
 QString SyncBridge::deliveryRelPath(const QString &localPath) const
@@ -1128,6 +1300,81 @@ void SyncBridge::queueSend(const QStringList &paths)
 {
     if (paths.isEmpty())
         return;
+
+    // 主机模式：自己没有对端可推（客户端不监听），只能先把文件放进发件箱，
+    // 等对方连上来点「收取文件」时取走。这里不做网络，纯本地暂存。
+    if (!hasPeerCredentials()) {
+        const QList<DeviceRecord> devices = m_db.allDevices();
+        if (devices.isEmpty()) {
+            setSendStatus(QStringLiteral("还没和任何设备配对：先让对方的连接方来配对，再发文件"));
+            return;
+        }
+        // 对方连过来过、地址记下了 → 直接推过去，不用等它来取
+        for (const DeviceRecord &dev : devices) {
+            Sync::Net::NetPeer probe;
+            if (!peerForDevice(dev.deviceId, &probe))
+                continue;
+
+            int queued = 0;
+            for (const QString &raw : paths) {
+                const QFileInfo info(toLocalPath(raw.trimmed()));
+                if (!info.isFile()) {
+                    setSendStatus(QStringLiteral("跳过（不是文件）：%1").arg(info.filePath()));
+                    continue;
+                }
+                OutboxItem item;
+                item.localPath     = info.absoluteFilePath();
+                item.relPath       = deliveryRelPath(item.localPath);
+                item.size          = info.size();
+                item.createdAt     = QDateTime::currentSecsSinceEpoch();
+                item.nextAttemptAt = 0;
+                if (!m_db.enqueueOutbox(item))
+                    continue;
+                ++queued;
+            }
+            if (queued > 0) {
+                m_sendTargetDevice = dev.deviceId;
+                refreshOutbox();
+                Logger::get().info("SyncBridge/投递: 直推 {} 个给 {}", queued,
+                                   dev.deviceId.toStdString());
+                sendQueuedNow();
+            }
+            return;
+        }
+
+        const QString recipient = devices.first().deviceId;
+        const QString dir = QDir(outboxDir()).filePath(recipient);
+        if (!QDir().mkpath(dir)) {
+            setSendStatus(QStringLiteral("建不出发件箱目录：%1").arg(dir));
+            return;
+        }
+
+        int staged = 0;
+        for (const QString &raw : paths) {
+            const QFileInfo info(toLocalPath(raw.trimmed()));
+            if (!info.isFile()) {
+                setSendStatus(QStringLiteral("跳过（不是文件）：%1").arg(info.filePath()));
+                continue;
+            }
+            const QString base = Sync::makeDeliveryFileName(
+                info.fileName(), QDateTime::currentDateTime());
+            QString dst = dir + QLatin1Char('/') + base;
+            for (int seq = 2; QFileInfo::exists(dst); ++seq)
+                dst = dir + QLatin1Char('/') + base + QStringLiteral("_%1").arg(seq);
+            if (QFile::copy(info.absoluteFilePath(), dst))
+                ++staged;
+            else
+                setSendStatus(QStringLiteral("放进发件箱失败：%1").arg(info.fileName()));
+        }
+
+        refreshOutbox();
+        Logger::get().info("SyncBridge/投递: 放进发件箱 {} 个，收件设备 {}",
+                           staged, recipient.toStdString());
+        setSendStatus(staged > 0
+                          ? QStringLiteral("已放进发件箱 %1 个：等对方连上来点「收取文件」").arg(staged)
+                          : QStringLiteral("没有可发送的文件"));
+        return;
+    }
 
     int queued = 0;
     for (const QString &raw : paths) {
@@ -1180,8 +1427,17 @@ void SyncBridge::sendQueuedNow()
     }
 
     Sync::Net::NetPeer peer;
-    if (!peerForDelivery(&peer)) {
-        setSendStatus(QStringLiteral("还没和主机配对，文件先留在队列里"));
+    const bool havePeer = !m_sendTargetDevice.isEmpty()
+                              ? peerForDevice(m_sendTargetDevice, &peer)
+                              : peerForDelivery(&peer);
+    if (!havePeer) {
+        // 主机只负责被连：它没有对端地址可推，队列里的文件也就永远发不出去，
+        // 所以这里必须说清"为什么"和"怎么办"，不能只说没配对（主机明明配过设备）。
+        setSendStatus(m_db.allDevices().isEmpty()
+                          ? QStringLiteral("还没和主机配对，文件先留在队列里，配对后自动发出")
+                          : QStringLiteral("还没有「%1」的可达地址：等它连过来一次（或点「立即同步」）"
+                                           "才能反过来发给它")
+                                .arg(m_sendTargetDevice));
         return;
     }
 
@@ -1230,6 +1486,7 @@ void SyncBridge::sendQueuedNow()
             }
 
             m_flushBusy = false;
+            m_sendTargetDevice.clear();   // 本轮结束，下一轮重新按配置/可达地址选目标
             setSending(false);
             refreshOutbox();
             setSendStatus(QStringLiteral("发送完成：成功 %1，失败 %2").arg(sent).arg(failed));
@@ -1247,10 +1504,11 @@ void SyncBridge::fetchIncoming()
     if (m_fetchBusy)
         return;
 
-    // 投递现在由服务端直接写进收件箱（`_inbox/<发送者>/<文件>` → 收件箱），
-    // 主机侧不需要「领取」；连接方去拉主机的收件箱反而是错的（那是主机自己的文件）。
-    if (m_netRunning || !hasPeerCredentials()) {
-        setSendStatus(QStringLiteral("对方发来的文件会直接进收件箱，不用手动收取"));
+    // 能「领取」的只有主机暂存在自己发件箱、等本机来取的那部分（`_outbox/<本机 deviceId>/`）。
+    // 正常投递由服务端直接写进收件箱（`_inbox/<发送者>/<文件>` → 收件箱），不用领取；
+    // 主机自己没有可拉的发件箱。
+    if (!hasPeerCredentials()) {
+        setSendStatus(QStringLiteral("你是主机：对端发来的文件会直接进收件箱，不用收取"));
         return;
     }
 
@@ -1262,10 +1520,12 @@ void SyncBridge::fetchIncoming()
 
     m_fetchBusy = true;
     setSending(true);
-    setSendStatus(QStringLiteral("正在检查投递…"));
+    setSendStatus(QStringLiteral("正在检查发件箱…"));
 
     const QString inbox = inboxPath();
-    auto *worker = QThread::create([this, peer, inbox] {
+    const QString boxPrefix =
+        QStringLiteral("_outbox/%1/").arg(ensureDeviceId());
+    auto *worker = QThread::create([this, peer, inbox, boxPrefix] {
         struct Arrival { QString relPath; QString hash; bool placed; };
         QList<Arrival> arrivals;
 
@@ -1281,8 +1541,8 @@ void SyncBridge::fetchIncoming()
         }
 
         for (const Sync::RemoteFileInfo &info : remote) {
-            // 主机上只有一个投递箱，谁发的都在 `_inbox/` 里
-            if (!info.relPath.startsWith(QStringLiteral("_inbox/"), Qt::CaseInsensitive))
+            // 只领主机上发给本机的发件箱区；主机自己的收件箱不归我（那是它收到的文件）
+            if (!info.relPath.startsWith(boxPrefix, Qt::CaseInsensitive))
                 continue;
 
             const QString tmp = QDir::tempPath()
@@ -1345,16 +1605,50 @@ void SyncBridge::syncNow()
         return;
     }
 
-    if (!hasPeerCredentials()) {
-        // 主机模式：这台机器是服务端，自己没有「到主机」的凭据 —— 同步由对方发起，
-        // 它连过来拉走这边的文件。所以这里不是错误，别按警告刷屏（自动同步会反复触发）。
-        if (!m_db.allDevices().isEmpty()) {
-            setStatus(QStringLiteral("主机模式：等你配对的设备点「立即同步」来拉取"));
+    // 一轮同步要连谁：连接方连主机；主机反连"连过我的设备"。两边都可能有多个。
+    struct Round
+    {
+        Sync::Net::NetPeer peer;
+        QString            baselineKey;   // 基线按设备存，用对端 deviceId
+    };
+    QList<Round> rounds;
+
+    if (hasPeerCredentials()) {
+        const Sync::Net::PeerAddress parsed =
+            Sync::Net::parsePeerAddress(m_config->syncPeerAddress(),
+                                       quint16(m_config->syncPort()));
+        if (!parsed.ok) {
+            setStatus(QStringLiteral("直连地址无效：") + parsed.error);
+            Logger::get().warn("SyncBridge: 直连地址无效（{}）", parsed.error.toStdString());
             return;
         }
-        setStatus(QStringLiteral("请先与主机配对，或在下面「直连」里等对方连过来"));
-        Logger::get().warn("SyncBridge: 跳过同步（同步根 {} 个，没有配对凭据）", m_roots.size());
-        return;
+        Sync::Net::NetPeer peer;
+        peer.host                = parsed.host;
+        peer.port                = parsed.port;
+        peer.expectedFingerprint = m_config->syncPeerFingerprint();
+        peer.deviceId            = ensureDeviceId();
+        peer.deviceSecret        = QByteArray::fromBase64(m_config->syncPeerSecret().toLatin1());
+        peer.localListenPort     = m_netListenPort;
+
+        // 客户端这边"对端"是配对时写入 devices 的那台主机
+        const QList<DeviceRecord> devices = m_db.allDevices();
+        rounds.append(Round{ peer, devices.isEmpty() ? QStringLiteral("host") : devices.first().deviceId });
+    } else {
+        // 主机模式：反连每台记下过地址的设备，各跑一轮（串行，免得抢同一把锁）
+        const QList<DeviceRecord> devices = m_db.allDevices();
+        for (const DeviceRecord &dev : devices) {
+            Sync::Net::NetPeer peer;
+            if (peerForDevice(dev.deviceId, &peer))
+                rounds.append(Round{ peer, dev.deviceId });
+        }
+        if (rounds.isEmpty()) {
+            setStatus(devices.isEmpty()
+                          ? QStringLiteral("请先与主机配对，或在下面「直连」里等对方连过来")
+                          : QStringLiteral("主机模式：等对方连一次，记下地址后这里就能自动同步"));
+            if (devices.isEmpty())
+                Logger::get().warn("SyncBridge: 跳过同步（没有配对凭据）");
+            return;
+        }
     }
 
     setBusy(true);
@@ -1371,24 +1665,7 @@ void SyncBridge::syncNow()
     const QString name   = m_deviceName;
     const QString dbPath = m_dbPath;
 
-    // 已配对就再挂一条直连通道；参数在这里定死，避免工作线程里碰 m_config
-    Sync::Net::NetPeer netPeer;
-    if (hasPeerCredentials()) {
-        const Sync::Net::PeerAddress parsed =
-            Sync::Net::parsePeerAddress(m_config->syncPeerAddress(),
-                                       quint16(m_config->syncPort()));
-        if (parsed.ok) {
-            netPeer.host = parsed.host;
-            netPeer.port = parsed.port;
-            netPeer.expectedFingerprint = m_config->syncPeerFingerprint();
-            netPeer.deviceId = ensureDeviceId();
-            netPeer.deviceSecret = QByteArray::fromBase64(m_config->syncPeerSecret().toLatin1());
-        } else {
-            Logger::get().warn("SyncBridge: 直连地址无效（{}）", parsed.error.toStdString());
-        }
-    }
-
-    m_worker = QThread::create([this, roots, name, dbPath, netPeer] {
+    m_worker = QThread::create([this, roots, name, dbPath, rounds] {
         // 工作线程自带独立连接名 —— QSqlDatabase 连接不可跨线程
         Sync::SyncResult r;
         SyncDatabase workerDb(QStringLiteral("sync_worker"));
@@ -1396,22 +1673,36 @@ void SyncBridge::syncNow()
             r.status  = Sync::SyncResult::Aborted;
             r.message = QStringLiteral("无法打开 sync.db");
         } else {
-            Sync::SyncEngine engine;
-            engine.setDatabase(&workerDb);
-            engine.setRoots(roots);
-            engine.setDeviceName(name);
+            for (const Round &round : rounds) {
+                Sync::SyncEngine engine;
+                engine.setDatabase(&workerDb);
+                engine.setRoots(roots);
+                engine.setDeviceName(name);
+                engine.setBaselineDevice(round.baselineKey);
 
-            QList<std::shared_ptr<Sync::ITransport>> transports;
-            if (!netPeer.deviceSecret.isEmpty() && !netPeer.host.isEmpty()) {
-                transports.append(std::make_shared<Sync::Net::NetTransport>(netPeer));
-                Logger::get().info("SyncBridge: 已挂载直连通道 {}:{}", netPeer.host.toStdString(), netPeer.port);
+                QList<std::shared_ptr<Sync::ITransport>> transports;
+                transports.append(std::make_shared<Sync::Net::NetTransport>(round.peer));
+                engine.setTransports(transports);
+
+                connect(&engine, &Sync::SyncEngine::progress, this, &SyncBridge::onEngineProgress);
+                connect(&engine, &Sync::SyncEngine::fileHandled, this, &SyncBridge::onEngineFileHandled);
+
+                Logger::get().info("SyncBridge: 直连 {}:{}（基线 {}）",
+                                   round.peer.host.toStdString(), round.peer.port,
+                                   round.baselineKey.toStdString());
+                const Sync::SyncResult one = engine.sync();
+                if (rounds.size() == 1) {
+                    r = one;
+                } else {
+                    r.status     = (one.status == Sync::SyncResult::Ok) ? r.status : one.status;
+                    r.uploaded  += one.uploaded;
+                    r.downloaded += one.downloaded;
+                    r.conflicts += one.conflicts;
+                    r.deleted   += one.deleted;
+                    if (!one.message.isEmpty())
+                        r.message = one.message;
+                }
             }
-            engine.setTransports(transports);
-
-            connect(&engine, &Sync::SyncEngine::progress, this, &SyncBridge::onEngineProgress);
-            connect(&engine, &Sync::SyncEngine::fileHandled, this, &SyncBridge::onEngineFileHandled);
-
-            r = engine.sync();
             workerDb.close();
         }
 
@@ -1504,6 +1795,13 @@ void SyncBridge::setShareStatus(const QString &text)
         return;
     m_shareStatus = text;
     emit shareStatusChanged();
+}
+
+QString SyncBridge::outboxDir() const
+{
+    // 与 sync.db 同级，跟着数据目录走；不进用户的收件箱，免得和收到的文件混在一起
+    const QString base = m_dbPath.isEmpty() ? QDir::tempPath() : QFileInfo(m_dbPath).absolutePath();
+    return QDir(base).filePath(QStringLiteral("outbox"));
 }
 
 QString SyncBridge::inboxPath() const

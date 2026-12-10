@@ -1,4 +1,4 @@
-# Build outputs
+﻿# Build outputs
 build/
 build-tests/
 out/
@@ -85,3 +85,7 @@ server/account/*.db
 server/account/*.db-wal
 server/account/*.db-shm
 server/account/_smoke/
+build-tests/
+
+# 测试用的收件箱（同步页里把收件箱指到项目内时会产生）
+/receive/
