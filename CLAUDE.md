@@ -77,6 +77,13 @@ cmake --build build --config Release --target installer  # → dist\Assistant-<v
 
 **v0.4.0 文件子系统 A + B + C（S9）+ D（S10）+ E（S11 完整）** + **M4 插件市场已合并**（2026-11-12）
 + **设备同步直连通道已合并**（`qianju` → main，`ad04635`，2026-11-12）
++ **分支整合第二轮（2026-12-10）**：`qianju` 对称发起与远端写锁（`1587937`，23 提交）、
+  `file_guard` 账号与登录（`5d03fdc`，15 提交；安全页 UI 未合，见下方 TODO）
+
+> **分支安全页 UI 未合（TODO）**：`origin/file_guard` 的逐步体检 `healthSteps`、审计链重置
+> `resetAudit`、点卡片开目录 `openCard` 建在「进程内直连 fg_core」的 `SecurityBridge` 上，
+> 而 main 是子进程 + `--json`（`e8f74b3`）。要落地要么给 `file_guard.exe` 补 `log reset`
+> 子命令再按主线桥实现，要么整体评估换回进程内。该分支已合完，**不要再 merge**。
 
 已完成：
 - Phase 0: Hello 窗口、编译环境
@@ -324,6 +331,8 @@ Phase 3 剩余（收尾中，写在这里便于续接）：
 | PluginDisposable | `include/core/plugin/PluginDisposable.h` | 可回收生命周期：注册句柄 + `onDispose`，卸载时 LIFO 回收、幂等、单个失败不中断 |
 | PluginBridge | `include/ui/PluginBridge.h`, `src/ui/PluginBridge.cpp` | 插件市场页 QML↔C++ 桥：列表、安装/取消/卸载、导航条目、命令运行 |
 | SyncBridge | `include/ui/SyncBridge.h`, `src/ui/SyncBridge.cpp` | 设备同步页的桥：Q_PROPERTY + Q_INVOKABLE，工作线程跑引擎，独立 DB 连接 |
+| SecurityBridge | `include/ui/SecurityBridge.h`, `src/ui/SecurityBridge.cpp` | 安全中心桥：**子进程**调 `file_guard.exe <cmd> --json`（异步队列 + 30 s 超时 + exe 缺失时降级只读），只做展示/触发；数据目录 `%LOCALAPPDATA%/AssistantTeam/Assistant/security` |
+| AuthBridge | `include/ui/AuthBridge.h`, `src/ui/AuthBridge.cpp` | 账号与登录：PBKDF2-HMAC-SHA256 + 随机 salt、DPAPI 加密凭据（`.auth/account.dat`，旧明文 `security/account.json` 自动迁移）、失败 5 次锁 10 分钟、可离线继续；QML 侧 `LoginDialog` + 设置页「账号」栏 + 同步/插件页登录门禁 |
 | SyncEngine | `include/core/sync/SyncEngine.h`, `src/core/sync/SyncEngine.cpp` | 三方差集同步引擎（本地现状 / 上次基线 / 对端清单） |
 | ITransport | `include/core/sync/ITransport.h` | 传输通道接口：`probe` / `listRemote` / `fetch` / `push` / `removeRemote` |
 | FolderTransport | `include/core/sync/FolderTransport.h`, `src/core/sync/FolderTransport.cpp` | 共享目录通道（异地靠网盘搬运） |
