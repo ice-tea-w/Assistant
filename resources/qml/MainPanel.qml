@@ -518,6 +518,11 @@ ApplicationWindow {
         z: 60
     }
 
+    // 未登录时弹出的登录窗（含离线继续）
+    LoginDialog {
+        id: loginDialog
+    }
+
     // ---- 四个角：斜向缩放 ----
     MouseArea {
         width: 9; height: 9

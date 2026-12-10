@@ -518,10 +518,13 @@ set_tests_properties(net_engine PROPERTIES
 # ---------------------------------------------------------------------------
 # M3 安全模块：唯一 C++ 主线 = tools/file_guard_cpp（fg_core + file_guard.exe）
 #   * 独立构建：tools/file_guard_cpp/CMakeLists.txt（也可单独 cmake）
-#   * 主程序不链接 fg_core，只通过 file_guard.exe --json 调用（SecurityBridge）
+#   * 主程序不通过 fg_core 调安全能力，只通过 file_guard.exe --json 调用（SecurityBridge）
+#   * 例外：AuthBridge（账号/登录）复用 fg_core 的 DPAPI + PBKDF2 + hex 工具，
+#     所以 app 链接 fg_core 静态库；安全中心本身仍走子进程，两条路互不影响
 # ---------------------------------------------------------------------------
 add_subdirectory(tools/file_guard_cpp)
 add_dependencies(${PROJECT_NAME} file_guard)
+target_link_libraries(${PROJECT_NAME} PRIVATE fg_core)
 
 # 把 file_guard.exe 拷到 Assistant.exe 旁边，SecurityBridge 按固定路径查找。
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
