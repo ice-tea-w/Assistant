@@ -32,9 +32,6 @@ struct DeviceRecord
     QByteArray secret;
     qint64     pairedAt    = 0;
     qint64     lastSeenAt  = 0;
-    /// 上次观察到的可达地址（对方连进来时记下，用于反向推送/反向拉取）
-    QString    lastAddress;
-    quint16    lastPort    = 0;
 };
 
 /// 待发队列（对应 outbox 表一行）。
@@ -67,17 +64,13 @@ public:
     bool isOpen() const;
 
     // ---- sync_state（同步基线）----
-    // deviceId 是基线的隔离维度：主机同时同步多台设备时，各自的基线不能互相污染。
-    // 空串 = 单设备兼容模式（老库迁移过来的行都落在 '' 下）。
-    std::optional<Sync::FileState> baseline(const QString &relPath,
-                                           const QString &deviceId = QString()) const;
+    std::optional<Sync::FileState> baseline(const QString &relPath) const;
     bool upsertBaseline(const QString &relPath,
                         const Sync::FileState &state,
                         qint64 syncedAt,
-                        const QString &direction,            // "push" | "pull"
-                        const QString &deviceId = QString());
-    bool removeBaseline(const QString &relPath, const QString &deviceId = QString());
-    QList<QString> allBaselinePaths(const QString &deviceId = QString()) const;
+                        const QString &direction);       // "push" | "pull"
+    bool removeBaseline(const QString &relPath);
+    QList<QString> allBaselinePaths() const;
 
     // ---- conflicts ----
     bool insertConflict(const ConflictRecord &rec);
@@ -95,8 +88,6 @@ public:
     QList<DeviceRecord> allDevices() const;
     bool removeDevice(const QString &deviceId);
     bool touchDevice(const QString &deviceId, qint64 seenAt);
-    /// 记下对端的可达地址（它连进来时顺带上报的监听端口）
-    bool updateDeviceEndpoint(const QString &deviceId, const QString &address, quint16 port);
 
     // ---- outbox（待发队列 / 单文件直发）----
     bool enqueueOutbox(OutboxItem &item);            // 成功后回填 id

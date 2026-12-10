@@ -82,7 +82,6 @@ public:
     QByteArray   nonce;
     QString      deviceId;
     QString      peer;      // 对端 IP，认证失败限速按它计数
-    quint16      listenPort = 0;   // 对端自报的监听端口（0 = 它没在听）
     QString      clientName;
     QString      clientFingerprint;   // 客户端自报，仅作标识
 
@@ -195,13 +194,6 @@ bool SyncServer::splitRel(const QString &relPath, QString *rootAbs, QString *sub
         return true;
     }
 
-    // 发件箱：主机暂存"要给别人"的文件，等对方连上来自己取（客户端不监听，主机推不过去）
-    if (QString::compare(head, QStringLiteral("_outbox"), Qt::CaseInsensitive) == 0) {
-        *rootAbs = effectiveOutboxRoot();
-        *subRel  = headSlash < 0 ? QString() : relPath.mid(headSlash + 1);
-        return !rootAbs->isEmpty();
-    }
-
     // 单根且无别名：relPath 就是根内相对路径（兼容旧的"共享根"形态）
     if (m_roots.first().alias.isEmpty()) {
         *rootAbs = m_roots.first().localPath;
@@ -283,43 +275,6 @@ QString SyncServer::effectiveDeliveryRoot() const
     return m_roots.isEmpty() ? QString() : m_roots.first().localPath;
 }
 
-void SyncServer::setOutboxRoot(const QString &absPath)
-{
-    if (absPath.isEmpty()) {
-        m_outboxRoot.clear();
-        return;
-    }
-    const QString native = QDir::cleanPath(QDir::fromNativeSeparators(absPath));
-    QDir().mkpath(native);
-    m_outboxRoot = QDir(native).absolutePath();
-}
-
-QString SyncServer::outboxRoot() const
-{
-    return m_outboxRoot;
-}
-
-void SyncServer::setDeviceId(const QString &deviceId)
-{
-    m_deviceId = deviceId;
-}
-
-QString SyncServer::deviceId() const
-{
-    return m_deviceId;
-}
-
-QString SyncServer::effectiveOutboxRoot() const
-{
-    if (!m_outboxRoot.isEmpty())
-        return m_outboxRoot;
-    const QString delivery = effectiveDeliveryRoot();
-    if (delivery.isEmpty())
-        return QString();
-    // 没显式设发件箱时放在投递目录下的隐藏子目录：不与收件箱里的文件混在一起
-    return QDir(delivery).filePath(QStringLiteral(".outbox"));
-}
-
 int SyncServer::readyConnections() const
 {
     int n = 0;
@@ -390,66 +345,8 @@ void SyncServer::onDisconnected(QSslSocket *socket)
     if (it == m_connections.end())
         return;
     dropPartFile(*it.value());   // 半途断开的 Put 不留下 .assistant-part
-    if (m_lockSocket == socket)  // 持锁方掉线 → 立刻放开，别让对端等到 TTL
-        releaseLock();
     m_connections.erase(it);
     socket->deleteLater();
-}
-
-bool SyncServer::lockExpired() const
-{
-    if (m_lockHolder.isEmpty())
-        return true;
-    return QDateTime::currentMSecsSinceEpoch() > m_lockDeadlineMs;
-}
-
-void SyncServer::releaseLock()
-{
-    if (m_lockHolder.isEmpty())
-        return;
-    qInfo("SyncServer: 释放写锁（原持有者 %s）", qUtf8Printable(m_lockHolder));
-    m_lockHolder.clear();
-    m_lockSocket = nullptr;
-    m_lockDeadlineMs = 0;
-}
-
-void SyncServer::handleLock(Connection &conn, const Frame &frame)
-{
-    if (lockExpired())
-        releaseLock();
-
-    if (!m_lockHolder.isEmpty() && m_lockHolder != conn.deviceId) {
-        QJsonObject ack;
-        ack.insert(QStringLiteral("ok"), false);
-        ack.insert(QStringLiteral("holder"), m_lockHolder);
-        ack.insert(QStringLiteral("retryAfterMs"),
-                   int(qMax<qint64>(0, m_lockDeadlineMs - QDateTime::currentMSecsSinceEpoch())));
-        send(conn, static_cast<quint8>(FrameType::LockAck), frame.reqId,
-             QJsonDocument(ack).toJson(QJsonDocument::Compact));
-        return;
-    }
-
-    m_lockHolder = conn.deviceId;
-    m_lockSocket = conn.socket;
-    m_lockDeadlineMs = QDateTime::currentMSecsSinceEpoch() + m_lockTtlMs;
-
-    QJsonObject ack;
-    ack.insert(QStringLiteral("ok"), true);
-    ack.insert(QStringLiteral("holder"), m_lockHolder);
-    send(conn, static_cast<quint8>(FrameType::LockAck), frame.reqId,
-         QJsonDocument(ack).toJson(QJsonDocument::Compact));
-}
-
-void SyncServer::handleUnlock(Connection &conn, const Frame &frame)
-{
-    const bool mine = (m_lockHolder == conn.deviceId && m_lockSocket == conn.socket);
-    if (mine)
-        releaseLock();
-
-    QJsonObject ack;
-    ack.insert(QStringLiteral("ok"), true);
-    send(conn, static_cast<quint8>(FrameType::UnlockAck), frame.reqId,
-         QJsonDocument(ack).toJson(QJsonDocument::Compact));
 }
 
 void SyncServer::onReadyRead(QSslSocket *socket)
@@ -545,16 +442,7 @@ void SyncServer::handleFrame(Connection &conn, const Frame &frame)
         handleDelete(conn, frame);
         break;
     case FrameType::Ping:
-        // Ping 顺带续租：持锁方还活着，别让 TTL 把它踢掉
-        if (m_lockSocket == conn.socket)
-            m_lockDeadlineMs = QDateTime::currentMSecsSinceEpoch() + m_lockTtlMs;
         send(conn, static_cast<quint8>(FrameType::Pong), frame.reqId, QByteArray());
-        break;
-    case FrameType::Lock:
-        handleLock(conn, frame);
-        break;
-    case FrameType::Unlock:
-        handleUnlock(conn, frame);
         break;
     default:
         sendError(conn, frame.reqId, QStringLiteral("UNSUPPORTED"),
@@ -574,10 +462,9 @@ void SyncServer::handleHello(Connection &conn, const Frame &frame)
         return;
     }
 
-    conn.deviceId   = deviceId;
-    conn.listenPort = quint16(qBound(0, obj.value(QStringLiteral("listenPort")).toInt(), 65535));
-    conn.nonce      = randomBytes(kChallengeSize);
-    conn.state = Connection::State::AwaitAuth;
+    conn.deviceId = deviceId;
+    conn.nonce    = randomBytes(kChallengeSize);
+    conn.state    = Connection::State::AwaitAuth;
 
     send(conn, static_cast<quint8>(FrameType::Challenge), frame.reqId, conn.nonce);
 }
@@ -606,31 +493,9 @@ void SyncServer::handleAuth(Connection &conn, const Frame &frame)
     QJsonObject ack;
     ack.insert(QStringLiteral("serverFingerprint"), m_identity.fingerprint);
     ack.insert(QStringLiteral("protocol"), kVersion);
-    // 把"我开放了哪些文件夹"一并交出去：对端据此对齐别名，不用手抄
-    QJsonArray rootArray;
-    for (const ServedRoot &root : m_roots) {
-        QJsonObject item;
-        item.insert(QStringLiteral("alias"), root.alias);
-        item.insert(QStringLiteral("name"), QFileInfo(root.localPath).fileName());
-        rootArray.append(item);
-    }
-    ack.insert(QStringLiteral("roots"), rootArray);
     send(conn, static_cast<quint8>(FrameType::HelloAck), frame.reqId, toJson(ack));
 
     emit clientAuthenticated(conn.deviceId);
-
-    // 对端报了监听端口，就把"我看到的地址 + 它的端口"交上去落库：
-    // 之后要给它发文件，直接连这个地址，不用它先来找我。
-    if (conn.listenPort > 0) {
-        QString address = conn.peer;
-        // 回环/双栈连接里对端地址常是 IPv4 映射形式 `::ffff:127.0.0.1`，落库前还原
-        const QString mapped = QStringLiteral("::ffff:");
-        if (address.startsWith(mapped, Qt::CaseInsensitive))
-            address = address.mid(mapped.size());
-        const QHostAddress host(address);
-        if (!host.isNull())
-            emit peerReachable(conn.deviceId, address, conn.listenPort);
-    }
 }
 
 void SyncServer::handlePairHello(Connection &conn, const Frame &frame)
@@ -693,8 +558,6 @@ void SyncServer::handlePairProof(Connection &conn, const Frame &frame)
     QJsonObject result;
     result.insert(QStringLiteral("ok"), true);
     result.insert(QStringLiteral("deviceId"), device.deviceId);
-    // 主机自己的 deviceId：客户端要靠它认证主机反连过来的连接
-    result.insert(QStringLiteral("hostDeviceId"), m_deviceId);
     result.insert(QStringLiteral("serverFingerprint"), m_identity.fingerprint);
     result.insert(QStringLiteral("protocol"), kVersion);
     result.insert(QStringLiteral("secret"),
@@ -1024,15 +887,6 @@ QList<ServedFile> SyncServer::collectFiles()
             candidates.append({m_deliveryRoot, QStringLiteral("_inbox"), it.next()});
     }
 
-    // 发件箱同理：对外叫 `_outbox/<收件设备>/<文件>`
-    const QString outbox = effectiveOutboxRoot();
-    if (!m_outboxRoot.isEmpty() && !outbox.isEmpty()) {
-        QDirIterator it(outbox, QDir::Files | QDir::NoDotAndDotDot,
-                        QDirIterator::Subdirectories);
-        while (it.hasNext())
-            candidates.append({outbox, QStringLiteral("_outbox"), it.next()});
-    }
-
     QSet<QString> seen;
 
     for (const Candidate &cand : candidates) {
@@ -1041,7 +895,6 @@ QList<ServedFile> SyncServer::collectFiles()
         const QString sub = QDir(cand.rootAbs).relativeFilePath(info.absoluteFilePath());
         if (sub.startsWith(QStringLiteral(".sync") + QLatin1Char('/'))
             || sub.startsWith(QStringLiteral(".assistant-sync") + QLatin1Char('/'))
-            || sub.startsWith(QStringLiteral(".outbox") + QLatin1Char('/'))
             || sub.contains(QStringLiteral("/.assistant-part"))
             || sub.endsWith(QStringLiteral(".assistant-part"))) {
             continue;

@@ -11,13 +11,7 @@ Rectangle {
     id: syncPage
     color: "transparent"
 
-    // 自己是主机：有配对的设备、但没有对端地址（对端凭据只在连接方那一侧）
-    readonly property bool hostMode: !sync.peerPaired && sync.pairedDevices.length > 0
-
-    // 自检结果（点「自检」后填充，多行）
     property string selfText: ""
-    // 对齐别名的结果（"已按对端对齐 1 个别名" / "别名已经一致，不用改"）
-    property string rootsAlignResult: ""
 
     Flickable {
         id: flick
@@ -163,10 +157,8 @@ Rectangle {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "不经过共享目录：两台各开一个端口，用 6 位码配一次对。"
-                              + "走 ASYN v2 over TLS，只有服务端出示证书，客户端靠口令认证。\n"
-                              + "配对之后两边都能发起「立即同步」：按「本地 / 上次基线 / 对端清单」比对，"
-                              + "只传差异、双向生效；主机也会主动连回连过它的设备。"
+                        text: "走 ASYN v2 over TLS，只有主机出示证书，客户端靠口令认证。"
+                              + "配对后由连接方点「立即同步」：两边按「本地 / 上次基线 / 对端清单」比对，只传差异、双向生效。主机等对方来拉即可。"
                         color: Style.text3
                         font.pixelSize: 10
                         font.family: Style.fontFamily
@@ -272,14 +264,6 @@ Rectangle {
                             font.family: "Consolas"
                         }
 
-                        AppButton {
-                            visible: sync.pairActive
-                            text: "复制配对码"
-                            variant: "ghost"
-                            small: true
-                            onClicked: sync.copyToClipboard(String(sync.pairCode))
-                        }
-
                         Text {
                             Layout.fillWidth: true
                             text: String(sync.netStatus)
@@ -352,11 +336,10 @@ Rectangle {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "已与主机配对；同步和发送都走直连，不经过共享目录。"
+                            text: "已与主机配对；每轮同步会同时挂载直连通道。"
                             color: Style.text3
                             font.pixelSize: 10
                             font.family: Style.fontFamily
-                            wrapMode: Text.WordWrap
                         }
 
                         AppButton {
@@ -462,45 +445,6 @@ Rectangle {
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
-
-                    // 对端开放的文件夹：连一次就能读回来，不用手抄别名
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        visible: sync.peerPaired
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: sync.remoteRootsHint.length > 0
-                                  ? sync.remoteRootsHint
-                                  : "还没读取对端的文件夹"
-                            color: Style.text3
-                            font.pixelSize: 12
-                            wrapMode: Text.WordWrap
-                        }
-
-                        AppButton {
-                            text: "读取对端文件夹"
-                            variant: "ghost"
-                            small: true
-                            onClicked: sync.refreshRemoteRoots()
-                        }
-
-                        AppButton {
-                            text: "对齐别名"
-                            variant: "ghost"
-                            small: true
-                            enabled: sync.remoteRoots.length > 0
-                            onClicked: syncPage.rootsAlignResult = sync.alignAliasesToRemote()
-                        }
-                    }
-
-                    Text {
-                        visible: syncPage.rootsAlignResult.length > 0
-                        text: syncPage.rootsAlignResult
-                        color: Style.accent
-                        font.pixelSize: 12
-                    }
                 }
             }
 
@@ -534,7 +478,7 @@ Rectangle {
                             text: sync.busy ? "同步中…" : "立即同步"
                             icon: "sync"
                             variant: "primary"
-                            enabled: !sync.busy && (sync.peerPaired || sync.pairedDevices.length > 0)
+                            enabled: !sync.busy && sync.peerPaired
                             onClicked: sync.syncNow()
                         }
 
@@ -558,8 +502,7 @@ Rectangle {
                         font.pixelSize: 10
                         font.family: Style.fontFamily
                         visible: !sync.peerPaired && sync.pairedDevices.length > 0
-                        text: "你是主机：会主动连回最近连过的设备，各跑一轮双向同步；"
-                              + "对方还没连过（没有地址）时，得等它先连一次。"
+                        text: "你是主机：文件在你这边，等对方点「立即同步」来拉取；这台机器上的「立即同步」没有对端可连，所以是灰的。"
                     }
 
                     RowLayout {
@@ -611,9 +554,6 @@ Rectangle {
                     id: dropArea
                     anchors.fill: parent
                     onDropped: {
-                        // 主机模式没有可送达的对端，入队只会让文件卡在这里
-                        if (!sync.peerPaired)
-                            return
                         var files = []
                         for (var i = 0; i < drop.urls.length; ++i)
                             files.push(String(drop.urls[i]))
@@ -639,15 +579,12 @@ Rectangle {
 
                         Text {
                             Layout.fillWidth: true
-                            text: dropArea.containsDrag
-                                  ? "松手即发送"
-                                  : (syncPage.hostMode
-                                     ? "主机没有对方地址可推，文件先落本机发件箱，等对方连上来点「收取文件」取走"
-                                     : "发给已配对的主机：文件会直接落进对端收件箱")
+                            text: dropArea.containsDrag ? "松手即发送"
+                                                       : "直接落进对端收件箱"
                             color: dropArea.containsDrag ? Style.accent : Style.text3
                             font.pixelSize: 10
                             font.family: Style.fontFamily
-                            wrapMode: Text.WordWrap
+                            elide: Text.ElideRight
                         }
                     }
 
@@ -660,7 +597,6 @@ Rectangle {
                             icon: "plus"
                             variant: "secondary"
                             small: true
-                            enabled: sync.peerPaired || syncPage.hostMode
                             onClicked: sendDialog.open()
                         }
                         AppButton {
@@ -669,16 +605,7 @@ Rectangle {
                             variant: "primary"
                             small: true
                             enabled: sync.outboxCount > 0 && !sync.sending
-                                    && (sync.peerPaired || sync.pairedDevices.length > 0)
                             onClicked: sync.sendQueuedNow()
-                        }
-                        AppButton {
-                            text: "收取文件"
-                            variant: "ghost"
-                            small: true
-                            visible: sync.peerPaired
-                            enabled: !sync.sending && sync.peerPaired
-                            onClicked: sync.fetchIncoming()
                         }
                         AppButton {
                             text: "打开收件箱"
@@ -740,17 +667,6 @@ Rectangle {
                             tooltip: "刷新配对"
                             onClicked: sync.refreshPairState()
                         }
-                    }
-
-                    Text {
-                        visible: syncPage.hostMode
-                        text: "主机模式：「立即发送」要的是连接方的对端凭据，这里用不了；"
-                              + "选的文件会先进本机发件箱，对方连上来点「收取文件」时取走。"
-                              + "对方发给你的文件会直接进收件箱。"
-                        color: Style.text3
-                        font.pixelSize: Style.captionSize
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
                     }
 
                     Text {
@@ -987,45 +903,4 @@ Rectangle {
         fileMode: FileDialog.OpenFiles
         onAccepted: sync.queueSend(selectedFiles)
     }
-    // ---- 登录限制遮罩（离线/未登录）----
-    Rectangle {
-        anchors.fill: parent
-        z: 100
-        visible: (typeof auth !== "undefined") && !auth.signedIn
-        color: Qt.rgba(0, 0, 0, 0.45)
-
-        ColumnLayout {
-            anchors.centerIn: parent
-            spacing: 10
-
-            AppIcon {
-                name: "lock"
-                size: 28
-                iconColor: Style.text
-                Layout.alignment: Qt.AlignHCenter
-            }
-            Text {
-                text: "该功能需要登录后使用"
-                color: Style.text
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
-                font.family: Style.fontFamily
-                Layout.alignment: Qt.AlignHCenter
-            }
-            Text {
-                text: "当前为离线模式，登录后可解除限制"
-                color: Style.text2
-                font.pixelSize: 12
-                font.family: Style.fontFamily
-                Layout.alignment: Qt.AlignHCenter
-            }
-            AppButton {
-                text: "登录"
-                variant: "primary"
-                Layout.alignment: Qt.AlignHCenter
-                onClicked: if (typeof auth !== "undefined") auth.requestLogin()
-            }
-        }
-    }
-
 }

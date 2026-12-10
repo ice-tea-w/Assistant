@@ -2,7 +2,6 @@
 #include "core/Logger.h"
 
 #include <QDateTime>
-#include <QSet>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
@@ -11,14 +10,12 @@ namespace {
 
 const char *kSchema[] = {
     R"(CREATE TABLE IF NOT EXISTS sync_state (
-        device_id  TEXT NOT NULL DEFAULT '',
-        rel_path   TEXT NOT NULL,
+        rel_path   TEXT PRIMARY KEY,
         size       INTEGER NOT NULL,
         mtime      INTEGER NOT NULL,
         hash       TEXT NOT NULL,
         synced_at  INTEGER NOT NULL,
-        direction  TEXT NOT NULL,
-        PRIMARY KEY (device_id, rel_path)
+        direction  TEXT NOT NULL
     ))",
 
     R"(CREATE TABLE IF NOT EXISTS conflicts (
@@ -44,9 +41,7 @@ const char *kSchema[] = {
         fingerprint  TEXT NOT NULL,
         secret       BLOB NOT NULL,
         paired_at    INTEGER NOT NULL,
-        last_seen_at INTEGER NOT NULL DEFAULT 0,
-        last_address TEXT NOT NULL DEFAULT '',
-        last_port    INTEGER NOT NULL DEFAULT 0
+        last_seen_at INTEGER NOT NULL DEFAULT 0
     ))",
 
     R"(CREATE TABLE IF NOT EXISTS outbox (
@@ -96,40 +91,10 @@ bool migrateLegacyDevices(QSqlDatabase &db)
     return true;
 }
 
-/// 老库的 sync_state 主键只有 rel_path（基线是全局一份）。主机同时同步多台设备时
-/// 会互相污染，所以改成 (device_id, rel_path)。这里把旧表改名保留，新表由 kSchema 建。
-bool migrateLegacyBaseline(QSqlDatabase &db)
-{
-    QSqlQuery info(db);
-    if (!info.exec(QStringLiteral("PRAGMA table_info(sync_state)")))
-        return false;
-
-    bool hasTable = false;
-    bool hasDeviceId = false;
-    while (info.next()) {
-        hasTable = true;
-        if (info.value(1).toString() == QLatin1String("device_id"))
-            hasDeviceId = true;
-    }
-    if (!hasTable || hasDeviceId)
-        return true;
-
-    const QString legacy = QStringLiteral("sync_state_legacy_%1")
-                               .arg(QDateTime::currentSecsSinceEpoch());
-    QSqlQuery alter(db);
-    if (!alter.exec(QStringLiteral("ALTER TABLE sync_state RENAME TO %1").arg(legacy))) {
-        Logger::get().error("SyncDatabase: 旧基线表改名失败 — {}",
-                            alter.lastError().text().toStdString());
-        return false;
-    }
-    Logger::get().warn("SyncDatabase: 基线表缺 device_id，已改名保留为 {}，外层重建新表",
-                       legacy.toStdString());
-    return true;
-}
-
 } // namespace
 
-SyncDatabase::SyncDatabase(const QString &connectionName)    : m_connectionName(connectionName)
+SyncDatabase::SyncDatabase(const QString &connectionName)
+    : m_connectionName(connectionName)
 {
 }
 
@@ -158,36 +123,11 @@ bool SyncDatabase::createSchema()
 {
     if (!migrateLegacyDevices(m_db))
         return false;
-    if (!migrateLegacyBaseline(m_db))
-        return false;
 
     QSqlQuery q(m_db);
     for (const char *sql : kSchema) {
         if (!q.exec(QString::fromUtf8(sql))) {
             Logger::get().error("SyncDatabase: schema error — {}", q.lastError().text().toStdString());
-            return false;
-        }
-    }
-
-    // 老库的 devices 表没有这两列（新表建的时候就有）；CREATE TABLE IF NOT EXISTS
-    // 不会补列，所以这里单独补一次。
-    const QList<QPair<QString, QString>> kDeviceColumns = {
-        {QStringLiteral("last_address"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
-        {QStringLiteral("last_port"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
-    };
-    QSet<QString> have;
-    QSqlQuery info(m_db);
-    if (info.exec(QStringLiteral("PRAGMA table_info(devices)"))) {
-        while (info.next())
-            have.insert(info.value(1).toString());
-    }
-    for (const auto &col : kDeviceColumns) {
-        if (have.contains(col.first))
-            continue;
-        if (!q.exec(QStringLiteral("ALTER TABLE devices ADD COLUMN %1 %2")
-                        .arg(col.first, col.second))) {
-            Logger::get().error("SyncDatabase: 补列 {} 失败 — {}",
-                                col.first.toStdString(), q.lastError().text().toStdString());
             return false;
         }
     }
@@ -210,15 +150,10 @@ void SyncDatabase::close()
 
 // ---- sync_state ----
 
-std::optional<Sync::FileState> SyncDatabase::baseline(const QString &relPath,
-                                                     const QString &deviceId) const
+std::optional<Sync::FileState> SyncDatabase::baseline(const QString &relPath) const
 {
-    // 默认参数 QString() 是 null，直接绑进 NOT NULL 列会报约束失败
-    const QString dev = deviceId.isNull() ? QStringLiteral("") : deviceId;
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral(
-        "SELECT size, mtime, hash FROM sync_state WHERE device_id = ? AND rel_path = ?"));
-    q.addBindValue(dev);
+    q.prepare(QStringLiteral("SELECT size, mtime, hash FROM sync_state WHERE rel_path = ?"));
     q.addBindValue(relPath);
     if (!q.exec() || !q.next())
         return std::nullopt;
@@ -231,17 +166,14 @@ std::optional<Sync::FileState> SyncDatabase::baseline(const QString &relPath,
 }
 
 bool SyncDatabase::upsertBaseline(const QString &relPath, const Sync::FileState &state,
-                                  qint64 syncedAt, const QString &direction,
-                                  const QString &deviceId)
+                                  qint64 syncedAt, const QString &direction)
 {
-    const QString dev = deviceId.isNull() ? QStringLiteral("") : deviceId;
     QSqlQuery q(m_db);
     q.prepare(QStringLiteral(
-        "INSERT INTO sync_state (device_id, rel_path, size, mtime, hash, synced_at, direction) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT(device_id, rel_path) DO UPDATE SET size=excluded.size, mtime=excluded.mtime, "
+        "INSERT INTO sync_state (rel_path, size, mtime, hash, synced_at, direction) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(rel_path) DO UPDATE SET size=excluded.size, mtime=excluded.mtime, "
         "hash=excluded.hash, synced_at=excluded.synced_at, direction=excluded.direction"));
-    q.addBindValue(dev);
     q.addBindValue(relPath);
     q.addBindValue(state.size);
     q.addBindValue(state.mtime);
@@ -256,24 +188,19 @@ bool SyncDatabase::upsertBaseline(const QString &relPath, const Sync::FileState 
     return true;
 }
 
-bool SyncDatabase::removeBaseline(const QString &relPath, const QString &deviceId)
+bool SyncDatabase::removeBaseline(const QString &relPath)
 {
-    const QString dev = deviceId.isNull() ? QStringLiteral("") : deviceId;
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("DELETE FROM sync_state WHERE device_id = ? AND rel_path = ?"));
-    q.addBindValue(dev);
+    q.prepare(QStringLiteral("DELETE FROM sync_state WHERE rel_path = ?"));
     q.addBindValue(relPath);
     return q.exec();
 }
 
-QList<QString> SyncDatabase::allBaselinePaths(const QString &deviceId) const
+QList<QString> SyncDatabase::allBaselinePaths() const
 {
-    const QString dev = deviceId.isNull() ? QStringLiteral("") : deviceId;
     QList<QString> out;
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("SELECT rel_path FROM sync_state WHERE device_id = ?"));
-    q.addBindValue(dev);
-    if (!q.exec())
+    if (!q.exec(QStringLiteral("SELECT rel_path FROM sync_state")))
         return out;
     while (q.next())
         out.append(q.value(0).toString());
@@ -378,8 +305,8 @@ bool SyncDatabase::upsertDevice(const DeviceRecord &rec)
 {
     QSqlQuery q(m_db);
     q.prepare(QStringLiteral(
-        "INSERT INTO devices (device_id, fingerprint, secret, paired_at, last_seen_at, "
-        "last_address, last_port) VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "INSERT INTO devices (device_id, fingerprint, secret, paired_at, last_seen_at) "
+        "VALUES (?, ?, ?, ?, ?) "
         "ON CONFLICT(device_id) DO UPDATE SET fingerprint=excluded.fingerprint, "
         "secret=excluded.secret, paired_at=excluded.paired_at, last_seen_at=excluded.last_seen_at"));
     q.addBindValue(rec.deviceId);
@@ -387,9 +314,6 @@ bool SyncDatabase::upsertDevice(const DeviceRecord &rec)
     q.addBindValue(rec.secret);
     q.addBindValue(rec.pairedAt);
     q.addBindValue(rec.lastSeenAt);
-    // 默认构造的 QString 是 null，绑进去是 SQL NULL，会被 NOT NULL 拒（outbox 踩过同一个坑）
-    q.addBindValue(rec.lastAddress.isNull() ? QStringLiteral("") : rec.lastAddress);
-    q.addBindValue(int(rec.lastPort));
     if (!q.exec()) {
         Logger::get().warn("SyncDatabase: upsertDevice {} failed — {}",
                            rec.deviceId.toStdString(), q.lastError().text().toStdString());
@@ -402,7 +326,7 @@ std::optional<DeviceRecord> SyncDatabase::device(const QString &deviceId) const
 {
     QSqlQuery q(m_db);
     q.prepare(QStringLiteral(
-        "SELECT device_id, fingerprint, secret, paired_at, last_seen_at, last_address, last_port "
+        "SELECT device_id, fingerprint, secret, paired_at, last_seen_at "
         "FROM devices WHERE device_id = ?"));
     q.addBindValue(deviceId);
     if (!q.exec() || !q.next())
@@ -414,8 +338,6 @@ std::optional<DeviceRecord> SyncDatabase::device(const QString &deviceId) const
     rec.secret      = q.value(2).toByteArray();
     rec.pairedAt    = q.value(3).toLongLong();
     rec.lastSeenAt  = q.value(4).toLongLong();
-    rec.lastAddress = q.value(5).toString();
-    rec.lastPort    = quint16(q.value(6).toInt());
     return rec;
 }
 
@@ -424,7 +346,7 @@ QList<DeviceRecord> SyncDatabase::allDevices() const
     QList<DeviceRecord> out;
     QSqlQuery q(m_db);
     if (!q.exec(QStringLiteral(
-            "SELECT device_id, fingerprint, secret, paired_at, last_seen_at, last_address, last_port "
+            "SELECT device_id, fingerprint, secret, paired_at, last_seen_at "
             "FROM devices ORDER BY paired_at DESC")))
         return out;
 
@@ -435,8 +357,6 @@ QList<DeviceRecord> SyncDatabase::allDevices() const
         rec.secret      = q.value(2).toByteArray();
         rec.pairedAt    = q.value(3).toLongLong();
         rec.lastSeenAt  = q.value(4).toLongLong();
-        rec.lastAddress = q.value(5).toString();
-        rec.lastPort    = quint16(q.value(6).toInt());
         out.append(rec);
     }
     return out;
@@ -457,26 +377,6 @@ bool SyncDatabase::touchDevice(const QString &deviceId, qint64 seenAt)
     q.addBindValue(seenAt);
     q.addBindValue(deviceId);
     return q.exec();
-}
-
-bool SyncDatabase::updateDeviceEndpoint(const QString &deviceId, const QString &address, quint16 port)
-{
-    if (deviceId.isEmpty() || address.isEmpty() || port == 0)
-        return false;
-    QSqlQuery q(m_db);
-    q.prepare(QStringLiteral(
-        "UPDATE devices SET last_address = ?, last_port = ?, last_seen_at = ? "
-        "WHERE device_id = ?"));
-    q.addBindValue(address);
-    q.addBindValue(int(port));
-    q.addBindValue(QDateTime::currentSecsSinceEpoch());
-    q.addBindValue(deviceId);
-    if (!q.exec()) {
-        Logger::get().warn("SyncDatabase: updateDeviceEndpoint {} failed — {}",
-                           deviceId.toStdString(), q.lastError().text().toStdString());
-        return false;
-    }
-    return q.numRowsAffected() > 0;
 }
 
 // ---- outbox ----

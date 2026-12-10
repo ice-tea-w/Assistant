@@ -82,8 +82,6 @@ public:
 
     QSslSocket &socket() { return m_socket; }
 
-    void disconnectFromServer() { m_socket.disconnectFromHost(); }
-
 private:
     template <typename Predicate>
     bool pumpUntil(Predicate pred, int timeoutMs)
@@ -130,21 +128,16 @@ private slots:
     void authThenListPages();
     void unknownDeviceIsRejected();
     void pingPongRoundTrip();
-    void helloReportsReachableEndpoint();
     void authFailuresLockPeer();
     void indexIsUsedAcrossRestart();
     void pairingIssuesSecretOnce();
     void pairingWrongCodeClosesWindow();
     void deliveryBoxLandsInInbox();
-    void outboxLandsInOutboxRoot();
-    void lockIsExclusive();
 
 private:
     bool startServer(const QString &root);
     Identity makeIdentity(const QString &name);
     bool authenticate(TestClient &client, quint32 baseId);
-    bool authenticateAs(TestClient &client, quint32 baseId, const QString &deviceId,
-                        const QByteArray &secret);
     QHash<QString, QString> listAll(SyncServer &server, bool *ok);
 
     QTemporaryDir m_dir;
@@ -385,50 +378,6 @@ void TestNetServer::pingPongRoundTrip()
     QCOMPARE(pong.reqId, quint32(9));
 }
 
-void TestNetServer::helloReportsReachableEndpoint()
-{
-    QTemporaryDir root;
-    QVERIFY(root.isValid());
-    QVERIFY(startServer(root.path()));
-
-    auto secret = [this](const QString &deviceId) {
-        return deviceId == QStringLiteral("dev-test") ? m_deviceSecret : QByteArray();
-    };
-    SyncServer server(m_serverIdentity, secret);
-    QVERIFY2(server.listen(0, root.path()), qPrintable(server.lastError()));
-
-    QSignalSpy spy(&server, &SyncServer::peerReachable);
-
-    TestClient client;
-    QVERIFY(client.connectTo(server.port(), m_clientIdentity));
-
-    QJsonObject hello;
-    hello.insert(QStringLiteral("deviceId"), QStringLiteral("dev-test"));
-    hello.insert(QStringLiteral("listenPort"), 45999);   // 对端自报在听哪个端口
-    QVERIFY(client.send(makeJsonFrame(FrameType::Hello, 1, hello)));
-    Frame challenge;
-    QVERIFY(client.read(&challenge));
-
-    Frame auth;
-    auth.type    = FrameType::Auth;
-    auth.flags   = quint16(FrameFlag::FlagBlob);
-    auth.reqId   = 2;
-    auth.payload = challengeResponse(m_deviceSecret, challenge.payload,
-                                     QStringLiteral("dev-test"), m_serverIdentity.fingerprint);
-    QVERIFY(client.send(auth));
-
-    Frame ack;
-    QVERIFY(client.read(&ack));
-    QCOMPARE(ack.type, FrameType::HelloAck);
-
-    // 认证通过后才知道"这个 deviceId 从哪来、听哪个端口" → 主机据此反连
-    QTRY_COMPARE(spy.count(), 1);
-    const QList<QVariant> args = spy.takeFirst();
-    QCOMPARE(args.at(0).toString(), QStringLiteral("dev-test"));
-    QCOMPARE(args.at(1).toString(), QStringLiteral("127.0.0.1"));
-    QCOMPARE(args.at(2).value<quint16>(), quint16(45999));
-}
-
 void TestNetServer::deliveryBoxLandsInInbox()
 {
     QTemporaryDir root;
@@ -496,69 +445,6 @@ void TestNetServer::deliveryBoxLandsInInbox()
     QVERIFY(!listed.contains(QStringLiteral("work/_inbox/dev-test/1760000000_hello.txt")));
 }
 
-void TestNetServer::outboxLandsInOutboxRoot()
-{
-    QTemporaryDir root;
-    QVERIFY(root.isValid());
-    const QString workDir   = root.filePath(QStringLiteral("work"));
-    const QString outboxDir = root.filePath(QStringLiteral("outbox"));
-    QVERIFY(QDir().mkpath(workDir));
-
-    auto secret = [this](const QString &deviceId) {
-        return deviceId == QStringLiteral("dev-test") ? m_deviceSecret : QByteArray();
-    };
-    SyncServer server(m_serverIdentity, secret);
-    server.setDeliveryRoot(root.filePath(QStringLiteral("inbox")));
-    server.setOutboxRoot(outboxDir);
-    QVERIFY2(server.listen(0, {{workDir, QStringLiteral("work")}}), qPrintable(server.lastError()));
-
-    TestClient client;
-    QVERIFY(client.connectTo(server.port(), m_clientIdentity));
-    QVERIFY(authenticate(client, 300));
-
-    // 主机暂存给某台设备的文件：`_outbox/<收件设备>/…` 落到发件箱目录，不进同步根
-    const QByteArray content = QByteArrayLiteral("for peer");
-    const QString dev  = QStringLiteral("dev-peer01");
-    const QString rel  = QStringLiteral("_outbox/%1/1760000000_note.txt").arg(dev);
-    QJsonObject put;
-    put.insert(QStringLiteral("path"), rel);
-    put.insert(QStringLiteral("size"), content.size());
-    put.insert(QStringLiteral("hash"),
-               QString::fromLatin1(QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex()));
-    QVERIFY(client.send(makeJsonFrame(FrameType::Put, 400, put)));
-
-    Frame chunk;
-    chunk.type    = FrameType::PutChunk;
-    chunk.flags   = quint16(FrameFlag::FlagBlob);
-    chunk.reqId   = 401;
-    chunk.payload = content;
-    QVERIFY(client.send(chunk));
-
-    Frame end;
-    end.type    = FrameType::End;
-    end.flags   = quint16(FrameFlag::FlagJson);
-    end.reqId   = 402;
-    end.payload = QJsonDocument(QJsonObject()).toJson(QJsonDocument::Compact);
-    QVERIFY(client.send(end));
-
-    Frame ack;
-    QVERIFY(client.read(&ack));
-    QCOMPARE(ack.type, FrameType::PutAck);
-    QVERIFY(QJsonDocument::fromJson(ack.payload).object().value(QStringLiteral("ok")).toBool());
-
-    QCOMPARE(readFile(outboxDir + QLatin1Char('/') + dev + QStringLiteral("/1760000000_note.txt")),
-             content);
-    QVERIFY(!QFileInfo::exists(workDir + QStringLiteral("/_outbox")));
-
-    // 收件方靠 List 发现自己那份
-    bool ok = false;
-    const QHash<QString, QString> listed = listAll(server, &ok);
-    QVERIFY(ok);
-    QVERIFY2(listed.contains(rel), "List 里看不到发件箱文件，对端就永远取不到");
-    QVERIFY(!listed.contains(QStringLiteral("work/_outbox/") + dev
-                             + QStringLiteral("/1760000000_note.txt")));
-}
-
 bool TestNetServer::authenticate(TestClient &client, quint32 baseId)
 {
     QJsonObject hello;
@@ -583,32 +469,8 @@ bool TestNetServer::authenticate(TestClient &client, quint32 baseId)
     return client.read(&ack) && ack.type == FrameType::HelloAck;
 }
 
-bool TestNetServer::authenticateAs(TestClient &client, quint32 baseId, const QString &deviceId,
-                                   const QByteArray &secret)
+QHash<QString, QString> TestNetServer::listAll(SyncServer &server, bool *ok)
 {
-    QJsonObject hello;
-    hello.insert(QStringLiteral("deviceId"), deviceId);
-    if (!client.send(makeJsonFrame(FrameType::Hello, baseId, hello)))
-        return false;
-
-    Frame challenge;
-    if (!client.read(&challenge) || challenge.type != FrameType::Challenge)
-        return false;
-
-    Frame auth;
-    auth.type    = FrameType::Auth;
-    auth.flags   = quint16(FrameFlag::FlagBlob);
-    auth.reqId   = baseId + 1;
-    auth.payload = challengeResponse(secret, challenge.payload, deviceId,
-                                     m_serverIdentity.fingerprint);
-    if (!client.send(auth))
-        return false;
-
-    Frame ack;
-    return client.read(&ack) && ack.type == FrameType::HelloAck;
-}
-
-QHash<QString, QString> TestNetServer::listAll(SyncServer &server, bool *ok){
     QHash<QString, QString> result;
     *ok = false;
 
@@ -912,58 +774,6 @@ void TestNetServer::pairingWrongCodeClosesWindow()
 
     // 窗口关掉后，即使配对码正确也进不去
     QCOMPARE(tryPair(code, 20), QStringLiteral("PAIRING_CLOSED"));
-}
-
-void TestNetServer::lockIsExclusive()
-{
-    QTemporaryDir root;
-    QVERIFY(root.isValid());
-    writeFile(root.path() + "/a.txt", QByteArray("aaa"));
-
-    // 任何 deviceId 都用同一份口令，方便同时模拟两台设备
-    SyncServer server(m_serverIdentity,
-                      [this](const QString &) { return m_deviceSecret; });
-    QVERIFY2(server.listen(0, root.path()), qPrintable(server.lastError()));
-    QVERIFY(server.port() > 0);
-
-    TestClient a;
-    QVERIFY(a.connectTo(server.port(), m_clientIdentity));
-    QVERIFY(authenticateAs(a, 100, QStringLiteral("dev-a1"), m_deviceSecret));
-
-    TestClient b;
-    QVERIFY(b.connectTo(server.port(), m_clientIdentity));
-    QVERIFY(authenticateAs(b, 200, QStringLiteral("dev-b1"), m_deviceSecret));
-
-    const auto lockResult = [](TestClient &client, quint32 reqId) {
-        if (!client.send(makeJsonFrame(FrameType::Lock, reqId, QJsonObject())))
-            return QJsonObject{ { QStringLiteral("_send"), false } };
-        Frame reply;
-        if (!client.read(&reply) || reply.type != FrameType::LockAck)
-            return QJsonObject{ { QStringLiteral("_type"), int(reply.type) } };
-        return QJsonDocument::fromJson(reply.payload).object();
-    };
-
-    // A 拿到锁
-    QJsonObject ack = lockResult(a, 300);
-    QCOMPARE(ack.value(QStringLiteral("ok")).toBool(), true);
-
-    // B 拿不到，回执里带着当前持有者
-    ack = lockResult(b, 400);
-    QCOMPARE(ack.value(QStringLiteral("ok")).toBool(), false);
-    QCOMPARE(ack.value(QStringLiteral("holder")).toString(), QStringLiteral("dev-a1"));
-
-    // A 放锁后 B 能拿到
-    QVERIFY(a.send(makeJsonFrame(FrameType::Unlock, 500, QJsonObject())));
-    Frame unlockAck;
-    QVERIFY(a.read(&unlockAck) && unlockAck.type == FrameType::UnlockAck);
-    ack = lockResult(b, 600);
-    QCOMPARE(ack.value(QStringLiteral("ok")).toBool(), true);
-
-    // 持锁方掉线 → 锁立刻释放，A 不用等 TTL
-    b.disconnectFromServer();
-    QTRY_VERIFY_WITH_TIMEOUT(server.readyConnections() <= 1, 3000);
-    ack = lockResult(a, 700);
-    QCOMPARE(ack.value(QStringLiteral("ok")).toBool(), true);
 }
 
 QTEST_MAIN(TestNetServer)
