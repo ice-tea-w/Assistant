@@ -83,9 +83,12 @@ private slots:
     void ensureDirUnderCreatesSegments();
 
     void databaseBaseline();
+    void baselineIsPerDevice();
+    void baselineSchemaMigrates();
     void databaseConflicts();
     void databaseDevices();
     void devicesSchemaMigrates();
+    void devicesNameColumnMigrates();
     void databaseOutbox();
 
     void folderTransportRoundTrip();
@@ -96,6 +99,7 @@ private slots:
     void folderTransportRemoteAliases();
 
     void engineTwoDevicesSequential();
+    void engineWritesBaselinePerDevice();
     void engineTwoRootsNoCollision();
     void engineSkipsWhenRemoteEmpty();
 
@@ -355,6 +359,80 @@ void TestSync::databaseBaseline()
     QVERIFY(!db.isOpen());
 }
 
+void TestSync::baselineIsPerDevice()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    SyncDatabase db(QStringLiteral("test_baseline_device"));
+    QVERIFY(db.open(dir.path() + "/sync.db"));
+
+    FileState forHost;
+    forHost.size  = 10;
+    forHost.mtime = 100;
+    forHost.hash  = QStringLiteral("aaaa");
+
+    FileState forPeer;
+    forPeer.size  = 20;
+    forPeer.mtime = 200;
+    forPeer.hash  = QStringLiteral("bbbb");
+
+    // 默认（空串）是"没有设备维度"的兼容槽位
+    QVERIFY(db.upsertBaseline("a.txt", forHost, 1, "push"));
+    QVERIFY(db.upsertBaseline("a.txt", forPeer, 2, "push", "dev-B"));
+
+    QCOMPARE(db.baseline("a.txt")->hash, QStringLiteral("aaaa"));
+    QCOMPARE(db.baseline("a.txt", "dev-B")->hash, QStringLiteral("bbbb"));
+    QVERIFY(!db.baseline("a.txt", "dev-C").has_value());
+
+    QCOMPARE(db.allBaselinePaths().size(), 1);
+    QCOMPARE(db.allBaselinePaths("dev-B").size(), 1);
+    QVERIFY(db.allBaselinePaths("dev-C").isEmpty());
+
+    QVERIFY(db.removeBaseline("a.txt", "dev-B"));
+    QVERIFY(!db.baseline("a.txt", "dev-B").has_value());
+    QVERIFY(db.baseline("a.txt").has_value());
+    db.close();
+}
+
+void TestSync::baselineSchemaMigrates()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/sync.db");
+
+    // 旧基线表：主键只有 rel_path，没有 device_id
+    {
+        QSqlDatabase old = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                     QStringLiteral("test_old_baseline"));
+        old.setDatabaseName(path);
+        QVERIFY(old.open());
+        QSqlQuery q(old);
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE TABLE sync_state (rel_path TEXT PRIMARY KEY, size INTEGER NOT NULL, "
+            "mtime INTEGER NOT NULL, hash TEXT NOT NULL, synced_at INTEGER NOT NULL, "
+            "direction TEXT NOT NULL)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO sync_state VALUES ('a.txt', 1, 2, 'h', 3, 'push')")));
+        old.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("test_old_baseline"));
+
+    SyncDatabase db(QStringLiteral("test_baseline_migrates"));
+    QVERIFY(db.open(path));
+
+    FileState state;
+    state.size = 5;
+    state.mtime = 6;
+    state.hash = QStringLiteral("new");
+    QVERIFY(db.upsertBaseline(QStringLiteral("b.txt"), state, 7, "push",
+                              QStringLiteral("dev-A")));
+    QCOMPARE(db.baseline(QStringLiteral("b.txt"), QStringLiteral("dev-A"))->hash,
+             QStringLiteral("new"));
+    QVERIFY(!db.baseline(QStringLiteral("b.txt")).has_value());
+    db.close();
+}
+
 void TestSync::databaseConflicts()
 {
     QTemporaryDir dir;
@@ -395,17 +473,23 @@ void TestSync::databaseDevices()
 
     DeviceRecord rec;
     rec.deviceId    = QStringLiteral("dev-a1b2c3");
+    rec.name        = QStringLiteral("客厅电脑");
     rec.fingerprint = QStringLiteral("9f2c");
     rec.secret      = QByteArray(32, '\x2a');
     rec.pairedAt    = 1760000000;
+    rec.lastAddress = QStringLiteral("192.168.1.8");
+    rec.lastPort    = 45990;
     QVERIFY(db.upsertDevice(rec));
 
     const auto got = db.device(QStringLiteral("dev-a1b2c3"));
     QVERIFY(got.has_value());
+    QCOMPARE(got->name, QStringLiteral("客厅电脑"));
     QCOMPARE(got->fingerprint, QStringLiteral("9f2c"));
     QCOMPARE(got->secret, QByteArray(32, '\x2a'));   // BLOB 原样往返，不被截断
     QCOMPARE(got->pairedAt, qint64(1760000000));
     QCOMPARE(got->lastSeenAt, qint64(0));
+    QCOMPARE(got->lastAddress, QStringLiteral("192.168.1.8"));
+    QCOMPARE(got->lastPort, quint16(45990));
     QVERIFY(!db.device(QStringLiteral("dev-missing")).has_value());
 
     // 再配对同一台设备 → 覆盖，不新增
@@ -416,6 +500,18 @@ void TestSync::databaseDevices()
 
     QVERIFY(db.touchDevice(QStringLiteral("dev-a1b2c3"), 1760000999));
     QCOMPARE(db.device(QStringLiteral("dev-a1b2c3"))->lastSeenAt, qint64(1760000999));
+    QVERIFY(db.updateDeviceEndpoint(QStringLiteral("dev-a1b2c3"),
+                                    QStringLiteral("10.0.0.5"), 45871));
+    QCOMPARE(db.device(QStringLiteral("dev-a1b2c3"))->lastAddress,
+             QStringLiteral("10.0.0.5"));
+    QCOMPARE(db.device(QStringLiteral("dev-a1b2c3"))->lastPort, quint16(45871));
+
+    QCOMPARE(db.meta(QStringLiteral("last_sync_at"), QStringLiteral("0")),
+             QStringLiteral("0"));
+    QVERIFY(db.setMeta(QStringLiteral("last_sync_at"), QStringLiteral("1760000123")));
+    QCOMPARE(db.meta(QStringLiteral("last_sync_at")), QStringLiteral("1760000123"));
+    QVERIFY(db.setMeta(QStringLiteral("last_sync_at"), QStringLiteral("1760000456")));
+    QCOMPARE(db.meta(QStringLiteral("last_sync_at")), QStringLiteral("1760000456"));
 
     QVERIFY(db.removeDevice(QStringLiteral("dev-a1b2c3")));
     QVERIFY(db.allDevices().isEmpty());
@@ -425,7 +521,51 @@ void TestSync::databaseDevices()
     SyncDatabase again(QStringLiteral("test_devices_reopen"));
     QVERIFY(again.open(dir.path() + "/sync.db"));
     QVERIFY(again.allDevices().isEmpty());
+    QCOMPARE(again.meta(QStringLiteral("last_sync_at")), QStringLiteral("1760000456"));
     again.close();
+}
+
+void TestSync::devicesNameColumnMigrates()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/sync.db");
+
+    // 当前这一版 devices 表，但没有后来加的 name 列
+    {
+        QSqlDatabase old = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                     QStringLiteral("test_old_devices_no_name"));
+        old.setDatabaseName(path);
+        QVERIFY(old.open());
+        QSqlQuery q(old);
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE TABLE devices (device_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, "
+            "secret BLOB NOT NULL, paired_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL DEFAULT 0)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO devices (device_id, fingerprint, secret, paired_at, last_seen_at) "
+            "VALUES ('old-dev', 'ff', X'00', 1, 0)")));
+        old.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("test_old_devices_no_name"));
+
+    SyncDatabase db(QStringLiteral("test_devices_no_name"));
+    QVERIFY(db.open(path));
+    const auto old = db.device(QStringLiteral("old-dev"));
+    QVERIFY(old.has_value());
+    QCOMPARE(old->name, QStringLiteral(""));
+
+    DeviceRecord rec;
+    rec.deviceId = QStringLiteral("new-dev");
+    rec.name     = QStringLiteral("书房电脑");
+    rec.fingerprint = QStringLiteral("ab");
+    rec.secret   = QByteArray(32, '\x22');
+    rec.pairedAt = 2;
+    rec.lastAddress = QStringLiteral("127.0.0.1");
+    rec.lastPort = 45871;
+    QVERIFY(db.upsertDevice(rec));
+    QCOMPARE(db.device(QStringLiteral("new-dev"))->name, QStringLiteral("书房电脑"));
+    QCOMPARE(db.device(QStringLiteral("new-dev"))->lastPort, quint16(45871));
+    db.close();
 }
 
 // ---------------------------------------------------------------- 共享目录通道
@@ -601,6 +741,34 @@ void TestSync::engineTwoDevicesSequential()
     // A 再同步一次应当收敛：不重复制造冲突
     r = ea->sync();
     QCOMPARE(r.conflicts, 0);
+}
+
+void TestSync::engineWritesBaselinePerDevice()
+{
+    QTemporaryDir dirA, shared, dbDir;
+    QVERIFY(dirA.isValid() && shared.isValid() && dbDir.isValid());
+
+    SyncDatabase db(QStringLiteral("eng_per_device"));
+    QVERIFY(db.open(dbDir.path() + "/a.db"));
+
+    auto engine = makeEngine(dirA.path(), QStringLiteral("共享"), shared.path(), &db);
+    engine->setBaselineDevice(QStringLiteral("dev-B"));
+
+    writeFile(dirA.path() + "/note.txt", "v1");
+    SyncResult r = engine->sync();
+    QCOMPARE(int(r.status), int(SyncResult::Ok));
+    QCOMPARE(r.uploaded, 1);
+
+    QVERIFY(!db.allBaselinePaths(QStringLiteral("dev-B")).isEmpty());
+    QVERIFY(db.allBaselinePaths().isEmpty());
+
+    engine->setBaselineDevice(QStringLiteral("dev-C"));
+    r = engine->sync();
+    QCOMPARE(int(r.status), int(SyncResult::Ok));
+    QCOMPARE(r.uploaded, 0);
+    QVERIFY(!db.allBaselinePaths(QStringLiteral("dev-C")).isEmpty());
+    QCOMPARE(db.allBaselinePaths(QStringLiteral("dev-B")).size(),
+             db.allBaselinePaths(QStringLiteral("dev-C")).size());
 }
 
 void TestSync::engineSkipsWhenRemoteEmpty()
@@ -910,6 +1078,7 @@ void TestSync::configRootsRoundTrip()
         roots << a << b;
         cfg.setSyncRoots(roots);
         cfg.setSyncSharedDir(QStringLiteral("D:/hub"));
+        cfg.setSyncPeerName(QStringLiteral("客厅电脑"));
     }
 
     {
@@ -922,6 +1091,7 @@ void TestSync::configRootsRoundTrip()
         QCOMPARE(got.at(1).toMap().value(QStringLiteral("localPath")).toString(),
                  QStringLiteral("D:/x/论文"));
         QCOMPARE(cfg2.syncSharedDir(), QStringLiteral("D:/hub"));
+        QCOMPARE(cfg2.syncPeerName(), QStringLiteral("客厅电脑"));
     }
 
     QStandardPaths::setTestModeEnabled(false);

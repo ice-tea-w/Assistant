@@ -34,6 +34,7 @@ Q_PROPERTY(QStringList imDirs READ imDirs NOTIFY imChanged)
     Q_PROPERTY(QVariantList syncRoots READ syncRoots NOTIFY syncChanged)
     Q_PROPERTY(QString syncSharedDir READ syncSharedDir NOTIFY syncChanged)
     Q_PROPERTY(QString syncPeerAddress READ syncPeerAddress NOTIFY syncChanged)
+    Q_PROPERTY(QString syncPeerName READ syncPeerName NOTIFY syncChanged)
     Q_PROPERTY(int syncPort READ syncPort NOTIFY syncChanged)
     Q_PROPERTY(QString syncDeviceName READ syncDeviceName NOTIFY syncChanged)
     Q_PROPERTY(int syncAutoIntervalMinutes READ syncAutoIntervalMinutes NOTIFY syncChanged)
@@ -96,6 +97,7 @@ public:
     QVariantList syncRoots() const;
     QString syncSharedDir() const;             // 共享目录（网盘中转）
     QString syncPeerAddress() const;           // 直连通道对端地址（配对成功后的主机）
+    QString syncPeerName() const;              // 对端显示名（配对时主机自报，旧配置为空）
     int     syncPort() const;                  // 直连通道端口
     QString syncDeviceId() const;              // 本机稳定标识（首次配对时生成并写盘）
     QString syncPeerFingerprint() const;       // 已配对主机的证书指纹（空 = 未配对）
@@ -130,6 +132,7 @@ public:
     Q_INVOKABLE void setSyncRoots(const QVariantList &roots);
     Q_INVOKABLE void setSyncSharedDir(const QString &path);
     Q_INVOKABLE void setSyncPeerAddress(const QString &address);
+    Q_INVOKABLE void setSyncPeerName(const QString &name);
     Q_INVOKABLE void setSyncPort(int port);
     Q_INVOKABLE void setSyncDeviceId(const QString &id);
     Q_INVOKABLE void setSyncPeerFingerprint(const QString &fingerprint);
@@ -190,6 +193,7 @@ private:
     QVariantList m_syncRoots;
     QString m_syncSharedDir;
     QString m_syncPeerAddress;
+    QString m_syncPeerName;
     int     m_syncPort = 45871;
     QString m_syncDeviceId;
     QString m_syncPeerFingerprint;

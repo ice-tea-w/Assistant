@@ -30,6 +30,9 @@ class SyncBridge : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString      statusText    READ statusText    NOTIFY statusTextChanged)
+    Q_PROPERTY(qlonglong    lastSyncAt    READ lastSyncAt    NOTIFY lastSyncChanged)
+    Q_PROPERTY(bool         lastSyncOk    READ lastSyncOk    NOTIFY lastSyncChanged)
+    Q_PROPERTY(QString      lastSyncSummary READ lastSyncSummary NOTIFY lastSyncChanged)
     Q_PROPERTY(bool         busy          READ busy          NOTIFY busyChanged)
     Q_PROPERTY(int          progress      READ progress      NOTIFY progressChanged)
     Q_PROPERTY(QVariantList conflicts     READ conflicts     NOTIFY conflictsChanged)
@@ -60,6 +63,7 @@ class SyncBridge : public QObject
     // ---- 投递（单文件直发 + 待发队列）----
     Q_PROPERTY(int          outboxCount   READ outboxCount   NOTIFY outboxChanged)
     Q_PROPERTY(QVariantList outboxList    READ outboxList    NOTIFY outboxChanged)
+    Q_PROPERTY(QString      sendTargetDevice READ sendTargetDevice NOTIFY sendTargetChanged)
 
 public:
     explicit SyncBridge(QObject *parent = nullptr);
@@ -70,6 +74,9 @@ public:
     void setConfigManager(ConfigManager *cfg);
 
     QString      statusText() const;
+    qlonglong    lastSyncAt() const;
+    bool         lastSyncOk() const;
+    QString      lastSyncSummary() const;
     bool         busy() const;
     int          progress() const;
     QVariantList conflicts() const;
@@ -100,6 +107,7 @@ public:
     QString      pairStatus() const;
     int          outboxCount() const;
     QVariantList outboxList() const;
+    QString      sendTargetDevice() const;
 
     /// 重新读配置（只在配置文件真的变过时才读盘）+ 刷新已配对列表
     Q_INVOKABLE void refreshPairState();
@@ -170,6 +178,8 @@ public:
     Q_INVOKABLE void sendQueuedNow();
     /// 从队列里删掉一条（放弃发送）
     Q_INVOKABLE void removeQueuedItem(qint64 id);
+    /// 主机模式下选择反向发送的目标设备（连接方不使用这个字段）
+    Q_INVOKABLE void setSendTargetDevice(const QString &deviceId);
     /// 从主机的 `_inbox/` 领取投递到本机收件箱
     Q_INVOKABLE void fetchIncoming();
     /// 重新读一遍队列（供 QML 手动刷新）
@@ -181,6 +191,7 @@ public:
 
 signals:
     void statusTextChanged();
+    void lastSyncChanged();
     void busyChanged();
     void progressChanged();
     void conflictsChanged();
@@ -208,6 +219,7 @@ signals:
     /// 一键共享/一键连接的结果（QML 用来弹提示）
     void shareOpFinished(bool ok, const QString &message);
     void outboxChanged();
+    void sendTargetChanged();
     /// 一轮发送的结果：成功几个、失败几个
     void deliveryFinished(int sent, int failed);
 
@@ -237,12 +249,16 @@ private:
     /// "<别名>/相对路径" → 本地绝对路径；别名不认识时返回空串
     QString absForRel(const QString &relPath) const;
     void setStatus(const QString &text);
+    /// 写入/清除持久化的上次同步结果；会同时更新 sync.db 的 app_meta。
+    void setLastSync(qlonglong at, bool ok, const QString &summary);
+    void clearLastSync();
     void setBusy(bool b);
     void setProgress(int p);
     void setNetStatus(const QString &text);
     /// 所有可用 IPv4 监听地址（含网卡名），每项 {name, address}
     QVariantList addressCandidates(quint16 port) const;
     void refreshPairedDevices();
+    void refreshSendTarget();
     /// 身份目录：sync.db 同级的 identity/
     QString identityDir() const;
     /// 本机稳定标识，首次调用时生成并写进配置
@@ -251,9 +267,13 @@ private:
     void stopNetServerImpl(bool waitForThread);
     /// 析构专用：同步等线程退出
     void stopNetServerBlocking();
+    /// 服务端已关闭配对窗口时，把本地展示状态一并清掉
+    void clearPairingState();
     bool    hasPeerCredentials() const;
     /// 按配置拼出直连对端；凭据不全时返回 false
     bool    peerForDelivery(Sync::Net::NetPeer *peer) const;
+    /// 按 devices 表里记下的可达地址拼出反向对端；没有地址返回 false
+    bool    peerForDevice(const QString &deviceId, Sync::Net::NetPeer *peer) const;
     /// 投递落点：`_inbox/<设备名>-<deviceId 前 8 位>/<时间戳>_<原名>`
     QString deliveryRelPath(const QString &localPath) const;
 
@@ -265,6 +285,9 @@ private:
     QTimer       *m_timer  = nullptr;
 
     QString m_statusText = QStringLiteral("尚未同步");
+    qlonglong m_lastSyncAt = 0;
+    bool      m_lastSyncOk = false;
+    QString   m_lastSyncSummary;
     bool    m_busy = false;
     int     m_progress = 0;
     QVariantList m_conflicts;
@@ -289,10 +312,13 @@ private:
     QThread     *m_netThread = nullptr;
     QObject     *m_netServer = nullptr;   // Sync::Net::SyncServer*，仅当跨线程 context 用
     QEventLoop  *m_netLoop = nullptr;
+    QTimer      *m_pairExpiry = nullptr;
     QMutex       m_netMutex;              // 保护 m_netSecrets / m_netLoop
     QHash<QString, QByteArray> m_netSecrets;
     bool         m_netRunning = false;
     QString      m_netAddress;
+    /// 本机实际监听端口（0 = 没在听）；上报给对端用于反向连接
+    quint16      m_netListenPort = 0;
     QVariantList m_netAddresses;
     QString      m_netStatus;
     QString      m_pairCode;
@@ -302,6 +328,7 @@ private:
 
     // ---- 投递 ----
     QVariantList m_outboxList;
+    QString      m_sendTargetDevice;
     bool         m_flushBusy = false;
     bool         m_fetchBusy = false;
 

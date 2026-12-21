@@ -13,7 +13,9 @@ struct PairingOutcome
 {
     bool       ok = false;
     QString    deviceId;
+    QString    hostDeviceId;        // 主机自己的 deviceId：本机反连时用它认证
     QString    serverFingerprint;
+    QString    serverName;          // 主机自报的设备名；旧主机可能为空
     QByteArray deviceSecret;
     QString    error;
 };

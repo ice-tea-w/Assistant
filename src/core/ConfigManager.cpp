@@ -88,6 +88,7 @@ void ConfigManager::applyDefaults()
     m_syncRoots.clear();
     m_syncSharedDir.clear();
     m_syncPeerAddress.clear();
+    m_syncPeerName.clear();
     m_syncPort = 45871;
     m_syncDeviceName = defaultDeviceName();
     m_syncAutoIntervalMinutes = 0;
@@ -320,6 +321,7 @@ void ConfigManager::load()
             }
             if (s.contains("sharedDir"))  m_syncSharedDir  = QString::fromStdString(s["sharedDir"]);
             if (s.contains("peerAddress")) m_syncPeerAddress = QString::fromStdString(s["peerAddress"]);
+            if (s.contains("peerName"))    m_syncPeerName    = QString::fromStdString(s["peerName"]);
             if (s.contains("port"))       m_syncPort       = s["port"];
             if (s.contains("deviceId"))   m_syncDeviceId   = QString::fromStdString(s["deviceId"]);
             if (s.contains("peerFingerprint")) m_syncPeerFingerprint = QString::fromStdString(s["peerFingerprint"]);
@@ -448,6 +450,7 @@ void ConfigManager::save()
         {"localRoot",  m_syncLocalRoot.toStdString()},
         {"sharedDir",  m_syncSharedDir.toStdString()},
         {"peerAddress", m_syncPeerAddress.toStdString()},
+        {"peerName",   m_syncPeerName.toStdString()},
         {"port",       m_syncPort},
         {"deviceId",   m_syncDeviceId.toStdString()},
         {"peerFingerprint", m_syncPeerFingerprint.toStdString()},
@@ -620,6 +623,7 @@ QString ConfigManager::syncLocalRoot() const  { return m_syncLocalRoot; }
 QVariantList ConfigManager::syncRoots() const { return m_syncRoots; }
 QString ConfigManager::syncSharedDir() const  { return m_syncSharedDir; }
 QString ConfigManager::syncPeerAddress() const { return m_syncPeerAddress; }
+QString ConfigManager::syncPeerName() const    { return m_syncPeerName; }
 int     ConfigManager::syncPort() const       { return m_syncPort; }
 QString ConfigManager::syncDeviceId() const   { return m_syncDeviceId; }
 QString ConfigManager::syncPeerFingerprint() const { return m_syncPeerFingerprint; }
@@ -762,6 +766,15 @@ void ConfigManager::setSyncPeerAddress(const QString &address)
     if (m_syncPeerAddress == address)
         return;
     m_syncPeerAddress = address;
+    save();
+    emit syncChanged();
+}
+
+void ConfigManager::setSyncPeerName(const QString &name)
+{
+    if (m_syncPeerName == name)
+        return;
+    m_syncPeerName = name;
     save();
     emit syncChanged();
 }

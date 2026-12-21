@@ -10,6 +10,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -37,6 +38,14 @@ QByteArray toJson(const QJsonObject &obj)
 bool isJson(const QByteArray &payload)
 {
     return payload.startsWith('{');
+}
+
+QString bareAddress(const QString &address)
+{
+    const QString mapped = QStringLiteral("::ffff:");
+    if (address.startsWith(mapped, Qt::CaseInsensitive))
+        return address.mid(mapped.size());
+    return address;
 }
 
 } // namespace
@@ -82,6 +91,7 @@ public:
     QByteArray   nonce;
     QString      deviceId;
     QString      peer;      // 对端 IP，认证失败限速按它计数
+    quint16      listenPort = 0;   // 对端自报的监听端口（0 = 它没在听）
     QString      clientName;
     QString      clientFingerprint;   // 客户端自报，仅作标识
 
@@ -228,6 +238,7 @@ void SyncServer::close()
     }
     if (m_indexDirty && !m_sharedRoot.isEmpty())
         saveIndex();
+    releaseLock();
     m_sharedRoot.clear();
     m_roots.clear();
 }
@@ -250,6 +261,16 @@ QString SyncServer::sharedRoot() const
 QList<ServedRoot> SyncServer::roots() const
 {
     return m_roots;
+}
+
+void SyncServer::setDeviceName(const QString &name)
+{
+    m_deviceName = name;
+}
+
+void SyncServer::setDeviceId(const QString &deviceId)
+{
+    m_deviceId = deviceId;
 }
 
 void SyncServer::setDeliveryRoot(const QString &absPath)
@@ -345,8 +366,61 @@ void SyncServer::onDisconnected(QSslSocket *socket)
     if (it == m_connections.end())
         return;
     dropPartFile(*it.value());   // 半途断开的 Put 不留下 .assistant-part
+    if (m_lockSocket == socket)
+        releaseLock();           // 持锁方掉线：别让对端干等到 TTL
     m_connections.erase(it);
     socket->deleteLater();
+}
+
+bool SyncServer::lockExpired() const
+{
+    if (m_lockHolder.isEmpty())
+        return true;
+    return QDateTime::currentMSecsSinceEpoch() > m_lockDeadlineMs;
+}
+
+void SyncServer::releaseLock()
+{
+    if (m_lockHolder.isEmpty())
+        return;
+    m_lockHolder.clear();
+    m_lockSocket = nullptr;
+    m_lockDeadlineMs = 0;
+}
+
+void SyncServer::handleLock(Connection &conn, const Frame &frame)
+{
+    if (lockExpired())
+        releaseLock();
+
+    if (!m_lockHolder.isEmpty() && m_lockHolder != conn.deviceId) {
+        QJsonObject ack;
+        ack.insert(QStringLiteral("ok"), false);
+        ack.insert(QStringLiteral("holder"), m_lockHolder);
+        ack.insert(QStringLiteral("retryAfterMs"),
+                   int(qMax<qint64>(0, m_lockDeadlineMs - QDateTime::currentMSecsSinceEpoch())));
+        send(conn, static_cast<quint8>(FrameType::LockAck), frame.reqId, toJson(ack));
+        return;
+    }
+
+    m_lockHolder = conn.deviceId;
+    m_lockSocket = conn.socket;
+    m_lockDeadlineMs = QDateTime::currentMSecsSinceEpoch() + m_lockTtlMs;
+
+    QJsonObject ack;
+    ack.insert(QStringLiteral("ok"), true);
+    ack.insert(QStringLiteral("holder"), m_lockHolder);
+    send(conn, static_cast<quint8>(FrameType::LockAck), frame.reqId, toJson(ack));
+}
+
+void SyncServer::handleUnlock(Connection &conn, const Frame &frame)
+{
+    if (m_lockSocket == conn.socket)
+        releaseLock();
+
+    QJsonObject ack;
+    ack.insert(QStringLiteral("ok"), true);
+    send(conn, static_cast<quint8>(FrameType::UnlockAck), frame.reqId, toJson(ack));
 }
 
 void SyncServer::onReadyRead(QSslSocket *socket)
@@ -422,6 +496,11 @@ void SyncServer::handleFrame(Connection &conn, const Frame &frame)
         return;
     }
 
+    // 持锁方的任何后续帧都视为续租。Get/Put 本身会分成很多帧，
+    // 不必依赖客户端发 Ping；长时间没有帧时仍由 TTL 兜底。
+    if (!m_lockHolder.isEmpty() && m_lockSocket == conn.socket)
+        m_lockDeadlineMs = QDateTime::currentMSecsSinceEpoch() + m_lockTtlMs;
+
     switch (frame.type) {
     case FrameType::List:
         handleList(conn, frame);
@@ -444,6 +523,12 @@ void SyncServer::handleFrame(Connection &conn, const Frame &frame)
     case FrameType::Ping:
         send(conn, static_cast<quint8>(FrameType::Pong), frame.reqId, QByteArray());
         break;
+    case FrameType::Lock:
+        handleLock(conn, frame);
+        break;
+    case FrameType::Unlock:
+        handleUnlock(conn, frame);
+        break;
     default:
         sendError(conn, frame.reqId, QStringLiteral("UNSUPPORTED"),
                   QStringLiteral("尚未实现的帧类型"));
@@ -463,6 +548,7 @@ void SyncServer::handleHello(Connection &conn, const Frame &frame)
     }
 
     conn.deviceId = deviceId;
+    conn.listenPort = quint16(qBound(0, obj.value(QStringLiteral("listenPort")).toInt(), 65535));
     conn.nonce    = randomBytes(kChallengeSize);
     conn.state    = Connection::State::AwaitAuth;
 
@@ -496,6 +582,12 @@ void SyncServer::handleAuth(Connection &conn, const Frame &frame)
     send(conn, static_cast<quint8>(FrameType::HelloAck), frame.reqId, toJson(ack));
 
     emit clientAuthenticated(conn.deviceId);
+
+    if (conn.listenPort > 0) {
+        const QString address = bareAddress(conn.peer);
+        if (!QHostAddress(address).isNull())
+            emit peerReachable(conn.deviceId, address, conn.listenPort);
+    }
 }
 
 void SyncServer::handlePairHello(Connection &conn, const Frame &frame)
@@ -518,6 +610,7 @@ void SyncServer::handlePairHello(Connection &conn, const Frame &frame)
     }
 
     conn.deviceId          = deviceId;
+    conn.listenPort        = quint16(qBound(0, obj.value(QStringLiteral("listenPort")).toInt(), 65535));
     conn.clientName        = obj.value(QStringLiteral("name")).toString();
     conn.clientFingerprint = fingerprint;
     conn.nonce             = randomBytes(kChallengeSize);
@@ -549,6 +642,8 @@ void SyncServer::handlePairProof(Connection &conn, const Frame &frame)
     device.fingerprint = conn.clientFingerprint;
     device.secret      = randomBytes(kDeviceSecretSize);
     device.pairedAt    = QDateTime::currentSecsSinceEpoch();
+    device.lastAddress = bareAddress(conn.peer);
+    device.lastPort    = conn.listenPort;
 
     // 一次性：先关窗再落库，任何一步失败都不会让同一个码再用一次
     closePairingWindow();
@@ -558,7 +653,10 @@ void SyncServer::handlePairProof(Connection &conn, const Frame &frame)
     QJsonObject result;
     result.insert(QStringLiteral("ok"), true);
     result.insert(QStringLiteral("deviceId"), device.deviceId);
+    result.insert(QStringLiteral("hostDeviceId"), m_deviceId);
     result.insert(QStringLiteral("serverFingerprint"), m_identity.fingerprint);
+    if (!m_deviceName.isEmpty())
+        result.insert(QStringLiteral("serverName"), m_deviceName);
     result.insert(QStringLiteral("protocol"), kVersion);
     result.insert(QStringLiteral("secret"),
                   QString::fromLatin1(device.secret.toBase64()));

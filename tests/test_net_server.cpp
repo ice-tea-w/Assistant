@@ -82,6 +82,8 @@ public:
 
     QSslSocket &socket() { return m_socket; }
 
+    void disconnectFromServer() { m_socket.disconnectFromHost(); }
+
 private:
     template <typename Predicate>
     bool pumpUntil(Predicate pred, int timeoutMs)
@@ -128,16 +130,20 @@ private slots:
     void authThenListPages();
     void unknownDeviceIsRejected();
     void pingPongRoundTrip();
+    void helloReportsReachableEndpoint();
     void authFailuresLockPeer();
     void indexIsUsedAcrossRestart();
     void pairingIssuesSecretOnce();
     void pairingWrongCodeClosesWindow();
     void deliveryBoxLandsInInbox();
+    void lockIsExclusive();
 
 private:
     bool startServer(const QString &root);
     Identity makeIdentity(const QString &name);
     bool authenticate(TestClient &client, quint32 baseId);
+    bool authenticateAs(TestClient &client, quint32 baseId,
+                        const QString &deviceId, const QByteArray &secret);
     QHash<QString, QString> listAll(SyncServer &server, bool *ok);
 
     QTemporaryDir m_dir;
@@ -378,6 +384,49 @@ void TestNetServer::pingPongRoundTrip()
     QCOMPARE(pong.reqId, quint32(9));
 }
 
+void TestNetServer::helloReportsReachableEndpoint()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QVERIFY(startServer(root.path()));
+
+    auto secret = [this](const QString &deviceId) {
+        return deviceId == QStringLiteral("dev-test") ? m_deviceSecret : QByteArray();
+    };
+    SyncServer server(m_serverIdentity, secret);
+    QVERIFY2(server.listen(0, root.path()), qPrintable(server.lastError()));
+
+    QSignalSpy spy(&server, &SyncServer::peerReachable);
+
+    TestClient client;
+    QVERIFY(client.connectTo(server.port(), m_clientIdentity));
+
+    QJsonObject hello;
+    hello.insert(QStringLiteral("deviceId"), QStringLiteral("dev-test"));
+    hello.insert(QStringLiteral("listenPort"), 45999);
+    QVERIFY(client.send(makeJsonFrame(FrameType::Hello, 1, hello)));
+    Frame challenge;
+    QVERIFY(client.read(&challenge));
+
+    Frame auth;
+    auth.type    = FrameType::Auth;
+    auth.flags   = quint16(FrameFlag::FlagBlob);
+    auth.reqId   = 2;
+    auth.payload = challengeResponse(m_deviceSecret, challenge.payload,
+                                     QStringLiteral("dev-test"), m_serverIdentity.fingerprint);
+    QVERIFY(client.send(auth));
+
+    Frame ack;
+    QVERIFY(client.read(&ack));
+    QCOMPARE(ack.type, FrameType::HelloAck);
+
+    QTRY_COMPARE(spy.count(), 1);
+    const QList<QVariant> args = spy.takeFirst();
+    QCOMPARE(args.at(0).toString(), QStringLiteral("dev-test"));
+    QCOMPARE(args.at(1).toString(), QStringLiteral("127.0.0.1"));
+    QCOMPARE(args.at(2).value<quint16>(), quint16(45999));
+}
+
 void TestNetServer::deliveryBoxLandsInInbox()
 {
     QTemporaryDir root;
@@ -462,6 +511,31 @@ bool TestNetServer::authenticate(TestClient &client, quint32 baseId)
     auth.reqId   = baseId + 1;
     auth.payload = challengeResponse(m_deviceSecret, challenge.payload,
                                      QStringLiteral("dev-test"), m_serverIdentity.fingerprint);
+    if (!client.send(auth))
+        return false;
+
+    Frame ack;
+    return client.read(&ack) && ack.type == FrameType::HelloAck;
+}
+
+bool TestNetServer::authenticateAs(TestClient &client, quint32 baseId,
+                                   const QString &deviceId, const QByteArray &secret)
+{
+    QJsonObject hello;
+    hello.insert(QStringLiteral("deviceId"), deviceId);
+    if (!client.send(makeJsonFrame(FrameType::Hello, baseId, hello)))
+        return false;
+
+    Frame challenge;
+    if (!client.read(&challenge) || challenge.type != FrameType::Challenge)
+        return false;
+
+    Frame auth;
+    auth.type    = FrameType::Auth;
+    auth.flags   = quint16(FrameFlag::FlagBlob);
+    auth.reqId   = baseId + 1;
+    auth.payload = challengeResponse(secret, challenge.payload, deviceId,
+                                     m_serverIdentity.fingerprint);
     if (!client.send(auth))
         return false;
 
@@ -774,6 +848,53 @@ void TestNetServer::pairingWrongCodeClosesWindow()
 
     // 窗口关掉后，即使配对码正确也进不去
     QCOMPARE(tryPair(code, 20), QStringLiteral("PAIRING_CLOSED"));
+}
+
+void TestNetServer::lockIsExclusive()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    writeFile(root.path() + "/a.txt", QByteArray("aaa"));
+
+    SyncServer server(m_serverIdentity,
+                      [this](const QString &) { return m_deviceSecret; });
+    QVERIFY2(server.listen(0, root.path()), qPrintable(server.lastError()));
+    QVERIFY(server.port() > 0);
+
+    TestClient a;
+    QVERIFY(a.connectTo(server.port(), m_clientIdentity));
+    QVERIFY(authenticateAs(a, 100, QStringLiteral("dev-a1"), m_deviceSecret));
+
+    TestClient b;
+    QVERIFY(b.connectTo(server.port(), m_clientIdentity));
+    QVERIFY(authenticateAs(b, 200, QStringLiteral("dev-b1"), m_deviceSecret));
+
+    const auto lockResult = [](TestClient &client, quint32 reqId) {
+        if (!client.send(makeJsonFrame(FrameType::Lock, reqId, QJsonObject())))
+            return QJsonObject{ { QStringLiteral("_send"), false } };
+        Frame reply;
+        if (!client.read(&reply) || reply.type != FrameType::LockAck)
+            return QJsonObject{ { QStringLiteral("_type"), int(reply.type) } };
+        return QJsonDocument::fromJson(reply.payload).object();
+    };
+
+    QJsonObject ack = lockResult(a, 300);
+    QCOMPARE(ack.value(QStringLiteral("ok")).toBool(), true);
+
+    ack = lockResult(b, 400);
+    QCOMPARE(ack.value(QStringLiteral("ok")).toBool(), false);
+    QCOMPARE(ack.value(QStringLiteral("holder")).toString(), QStringLiteral("dev-a1"));
+
+    QVERIFY(a.send(makeJsonFrame(FrameType::Unlock, 500, QJsonObject())));
+    Frame unlockAck;
+    QVERIFY(a.read(&unlockAck) && unlockAck.type == FrameType::UnlockAck);
+    ack = lockResult(b, 600);
+    QCOMPARE(ack.value(QStringLiteral("ok")).toBool(), true);
+
+    b.disconnectFromServer();
+    QTRY_VERIFY_WITH_TIMEOUT(server.readyConnections() <= 1, 3000);
+    ack = lockResult(a, 700);
+    QCOMPARE(ack.value(QStringLiteral("ok")).toBool(), true);
 }
 
 QTEST_MAIN(TestNetServer)

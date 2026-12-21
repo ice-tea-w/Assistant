@@ -21,6 +21,8 @@ struct NetPeer
     QString    expectedFingerprint;   // 对端证书 SHA-256，小写 hex；不匹配即拒绝连接
     QString    deviceId;              // 本机在服务端的身份
     QByteArray deviceSecret;          // 配对时交换的 32 字节口令
+    /// 本机自己的监听端口（0 = 没在监听）。Hello 报给对端，它才能反连回来。
+    quint16    localListenPort = 0;
     int        timeoutMs = 10000;
 };
 
@@ -45,6 +47,10 @@ public:
     bool removeRemote(const QString &relPath) override;
     QStringList remoteAliases() const override;
 
+    /// 一轮同步的写会话锁。失败时 lastError() 给出"对端正在被谁同步"。
+    bool tryLock(int waitMs = 0) override;
+    void unlock() override;
+
     QString lastError() const;
 
 private:
@@ -63,6 +69,7 @@ private:
     QStringList  m_aliases;
     quint32      m_nextReqId = 1;
     bool         m_authenticated = false;
+    bool         m_lockHeld = false;
 };
 
 } // namespace Sync::Net

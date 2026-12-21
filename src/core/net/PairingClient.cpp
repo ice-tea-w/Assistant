@@ -124,6 +124,7 @@ PairingOutcome pairWithHost(const NetPeer &peer, const QString &code,
 
     QJsonObject hello;
     hello.insert(QStringLiteral("deviceId"), peer.deviceId);
+    hello.insert(QStringLiteral("listenPort"), int(peer.localListenPort));
     hello.insert(QStringLiteral("name"), clientName);
     hello.insert(QStringLiteral("fingerprint"), clientFingerprint);
     if (!sendFrame(socket, timeoutMs, FrameType::PairHello, nextReqId++, toJson(hello),
@@ -173,7 +174,9 @@ PairingOutcome pairWithHost(const NetPeer &peer, const QString &code,
 
     outcome.ok                = true;
     outcome.deviceId          = obj.value(QStringLiteral("deviceId")).toString();
+    outcome.hostDeviceId      = obj.value(QStringLiteral("hostDeviceId")).toString();
     outcome.serverFingerprint = obj.value(QStringLiteral("serverFingerprint")).toString();
+    outcome.serverName        = obj.value(QStringLiteral("serverName")).toString();
     outcome.deviceSecret      = secret;
     if (outcome.serverFingerprint.isEmpty())
         outcome.serverFingerprint = serverFingerprint;

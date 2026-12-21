@@ -28,10 +28,13 @@ struct ConflictRecord
 struct DeviceRecord
 {
     QString    deviceId;
+    QString    name;            // 对端显示名（旧记录可能为空）
     QString    fingerprint;     // 对端证书的 SHA-256，小写 hex
     QByteArray secret;
     qint64     pairedAt    = 0;
     qint64     lastSeenAt  = 0;
+    QString    lastAddress;     // 对端上次连进来时的可达地址（反向同步/发送用）
+    quint16    lastPort    = 0;
 };
 
 /// 待发队列（对应 outbox 表一行）。
@@ -64,13 +67,15 @@ public:
     bool isOpen() const;
 
     // ---- sync_state（同步基线）----
-    std::optional<Sync::FileState> baseline(const QString &relPath) const;
+    std::optional<Sync::FileState> baseline(const QString &relPath,
+                                            const QString &deviceId = QString()) const;
     bool upsertBaseline(const QString &relPath,
                         const Sync::FileState &state,
                         qint64 syncedAt,
-                        const QString &direction);       // "push" | "pull"
-    bool removeBaseline(const QString &relPath);
-    QList<QString> allBaselinePaths() const;
+                        const QString &direction,        // "push" | "pull"
+                        const QString &deviceId = QString());
+    bool removeBaseline(const QString &relPath, const QString &deviceId = QString());
+    QList<QString> allBaselinePaths(const QString &deviceId = QString()) const;
 
     // ---- conflicts ----
     bool insertConflict(const ConflictRecord &rec);
@@ -88,6 +93,12 @@ public:
     QList<DeviceRecord> allDevices() const;
     bool removeDevice(const QString &deviceId);
     bool touchDevice(const QString &deviceId, qint64 seenAt);
+    /// 记下已认证对端的监听地址；下次主机可反向连它同步/发文件
+    bool updateDeviceEndpoint(const QString &deviceId, const QString &address, quint16 port);
+
+    // ---- app_meta（同步结果等轻量元数据）----
+    QString meta(const QString &key, const QString &fallback = QString()) const;
+    bool    setMeta(const QString &key, const QString &value);
 
     // ---- outbox（待发队列 / 单文件直发）----
     bool enqueueOutbox(OutboxItem &item);            // 成功后回填 id

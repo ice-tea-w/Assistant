@@ -66,6 +66,11 @@ public:
     QString lastError() const;
     QString sharedRoot() const;
     QList<ServedRoot> roots() const;
+    /// 配对结果里回给对方的名字（缺省不写，兼容旧客户端）。
+    void setDeviceName(const QString &name);
+    /// 本机 deviceId：配对结果里带上它，对方才能在自己的 devices 表里记下主机，
+    /// 从而认证主机反连回来的连接。
+    void setDeviceId(const QString &deviceId);
 
     /// 投递箱（`_inbox/…`）的落地目录。设了就不落在任何同步根里 ——
     /// 投递是「一对一送达」，跟同步目录是两回事，混在一起用户会在同步范围内看到异物。
@@ -88,6 +93,8 @@ public:
         QString    fingerprint;   ///< 客户端自报的证书指纹，只作标识（Schannel 客户端不出示证书）
         QByteArray secret;        ///< 32 字节设备口令，此后用于挑战应答
         qint64     pairedAt = 0;
+        QString    lastAddress;   ///< 配对连接观察到的客户端地址（反向连接用）
+        quint16    lastPort = 0;  ///< 客户端自报的监听端口（0 = 它当时没监听）
     };
     using PairSink = std::function<void(const PairedDevice &)>;
 
@@ -103,6 +110,8 @@ public:
 
 signals:
     void clientAuthenticated(const QString &deviceId);
+    /// 认证通过的设备自报的可达地址（观察到的 IP + 它自己的监听端口）。
+    void peerReachable(const QString &deviceId, const QString &address, quint16 port);
     void authFailed(const QString &deviceId);
     void devicePaired(const QString &deviceId);
 
@@ -140,6 +149,12 @@ private:
     void recordAuthFailure(const QString &peer);
     void clearAuthFailures(const QString &peer);
 
+    // ---- 写会话锁：同一时刻只允许一台设备跑一轮同步 ----
+    void handleLock(Connection &conn, const struct Frame &frame);
+    void handleUnlock(Connection &conn, const struct Frame &frame);
+    bool lockExpired() const;
+    void releaseLock();
+
     QString indexPath() const;
     void loadIndex();
     bool saveIndex();
@@ -163,8 +178,15 @@ private:
     QString                      m_sharedRoot;
     /// 投递箱落地目录（空 = 退回第一个根）
     QString                      m_deliveryRoot;
+    QString                      m_deviceName;
+    QString                      m_deviceId;
     QString                      m_lastError;
     QHash<QSslSocket *, std::shared_ptr<Connection>> m_connections;
+
+    QString                      m_lockHolder;
+    QSslSocket                  *m_lockSocket = nullptr;
+    qint64                       m_lockDeadlineMs = 0;
+    int                          m_lockTtlMs = 120 * 1000;
 
     /// `.assistant-sync/index.json` 的内存镜像：relPath → size/mtime/hash。
     /// 命中条件是 size + mtime 都没变（与 FolderTransport 的 manifest 同一套失效规则）。

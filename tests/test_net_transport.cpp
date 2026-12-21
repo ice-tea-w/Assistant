@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QTemporaryDir>
@@ -40,6 +41,8 @@ class ServerRunner : public QThread
 public:
     Sync::Net::Identity identity;
     QString             sharedRoot;
+    QString             deviceName;
+    QString             serverDeviceId;
     QString             deviceId;
     QByteArray          secret;
     bool                openPairing = false;
@@ -51,6 +54,15 @@ public:
     QString    pairCode;
     QString    pairedDeviceId;
     QByteArray pairedSecret;
+    QString    pairedLastAddress;
+    quint16    pairedLastPort = 0;
+    QHash<QString, QByteArray> extraSecrets;
+
+    void addDevice(const QString &id, const QByteArray &secret)
+    {
+        QMutexLocker lock(&mutex);
+        extraSecrets.insert(id, secret);
+    }
 
     QByteArray knownSecret(const QString &id)
     {
@@ -59,6 +71,9 @@ public:
             return secret;
         if (!pairedDeviceId.isEmpty() && id == pairedDeviceId)
             return pairedSecret;
+        const auto it = extraSecrets.constFind(id);
+        if (it != extraSecrets.constEnd())
+            return it.value();
         return QByteArray();
     }
 
@@ -66,10 +81,14 @@ public:
     {
         Sync::Net::SyncServer server(identity,
                                      [this](const QString &id) { return knownSecret(id); });
+        server.setDeviceName(deviceName);
+        server.setDeviceId(serverDeviceId);
         server.setPairSink([this](const Sync::Net::SyncServer::PairedDevice &device) {
             QMutexLocker lock(&mutex);
             pairedDeviceId = device.deviceId;
             pairedSecret   = device.secret;
+            pairedLastAddress = device.lastAddress;
+            pairedLastPort    = device.lastPort;
         });
         if (!server.listen(0, sharedRoot)) {
             failure = server.lastError();
@@ -101,6 +120,7 @@ private slots:
     void pushUploadsFile();
     void removeRemoteMovesToTrash();
     void pairingClientObtainsSecret();
+    void lockIsExclusiveOverWire();
 
 private:
     Sync::Net::NetPeer peer() const;
@@ -236,6 +256,8 @@ void TestNetTransport::pairingClientObtainsSecret()
     ServerRunner runner;
     runner.identity    = m_serverIdentity;
     runner.sharedRoot  = m_sharedRoot;
+    runner.deviceName  = QStringLiteral("server-pc");
+    runner.serverDeviceId = QStringLiteral("server-device-id");
     runner.openPairing = true;
     runner.start();
 
@@ -253,6 +275,7 @@ void TestNetTransport::pairingClientObtainsSecret()
     candidate.host       = QStringLiteral("127.0.0.1");
     candidate.port       = runner.port.load();
     candidate.deviceId   = QStringLiteral("client-paired");
+    candidate.localListenPort = 45991;
     candidate.timeoutMs  = 5000;
 
     // 错的码必须被拒——而且窗口不能因此关掉（默认允许错 3 次）
@@ -267,6 +290,13 @@ void TestNetTransport::pairingClientObtainsSecret()
     QVERIFY2(paired.ok, qPrintable(paired.error));
     QCOMPARE(paired.deviceSecret.size(), Sync::Net::kDeviceSecretSize);
     QCOMPARE(paired.serverFingerprint, m_serverIdentity.fingerprint);
+    QCOMPARE(paired.serverName, QStringLiteral("server-pc"));
+    QCOMPARE(paired.hostDeviceId, QStringLiteral("server-device-id"));
+    {
+        QMutexLocker lock(&runner.mutex);
+        QCOMPARE(runner.pairedLastAddress, QStringLiteral("127.0.0.1"));
+        QCOMPARE(runner.pairedLastPort, quint16(45991));
+    }
 
     // 配对拿到的口令必须是真能用的：走完整的 Hello/Challenge/Auth
     Sync::Net::NetPeer authed = candidate;
@@ -283,6 +313,32 @@ void TestNetTransport::pairingClientObtainsSecret()
 
     runner.quit();
     QVERIFY(runner.wait(5000));
+}
+
+void TestNetTransport::lockIsExclusiveOverWire()
+{
+    m_runner->addDevice(QStringLiteral("client-2"), m_secret);
+
+    Sync::Net::NetPeer first = peer();
+    first.deviceId = QStringLiteral("client-1");
+
+    Sync::Net::NetPeer second = peer();
+    second.deviceId = QStringLiteral("client-2");
+
+    Sync::Net::NetTransport holder(first);
+    QVERIFY2(holder.probe(), qPrintable(holder.lastError()));
+    QVERIFY2(holder.tryLock(1000), qPrintable(holder.lastError()));
+
+    Sync::Net::NetTransport other(second);
+    QVERIFY2(other.probe(), qPrintable(other.lastError()));
+    QVERIFY(!other.tryLock(300));
+    QVERIFY2(other.lastError().contains(QStringLiteral("对端正在被")),
+             qPrintable(other.lastError()));
+
+    holder.unlock();
+
+    QVERIFY2(other.tryLock(1000), qPrintable(other.lastError()));
+    other.unlock();
 }
 
 QTEST_MAIN(TestNetTransport)

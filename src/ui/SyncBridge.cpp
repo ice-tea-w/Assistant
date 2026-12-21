@@ -87,6 +87,11 @@ bool SyncBridge::init(const QString &dbPath)
         emit statusTextChanged();
         return false;
     }
+    m_lastSyncAt      = m_db.meta(QStringLiteral("last_sync_at"),
+                                  QStringLiteral("0")).toLongLong();
+    m_lastSyncOk      = m_db.meta(QStringLiteral("last_sync_ok"),
+                                  QStringLiteral("0")) == QStringLiteral("1");
+    m_lastSyncSummary = m_db.meta(QStringLiteral("last_sync_summary"));
 
     m_timer = new QTimer(this);
     m_timer->setSingleShot(false);
@@ -101,6 +106,11 @@ bool SyncBridge::init(const QString &dbPath)
     m_debounce->setSingleShot(true);
     m_debounce->setInterval(2000);
     connect(m_debounce, &QTimer::timeout, this, &SyncBridge::syncNow);
+
+    // 配对窗口 5 分钟到期；服务端会自己失效，界面状态也必须同步清掉。
+    m_pairExpiry = new QTimer(this);
+    m_pairExpiry->setSingleShot(true);
+    connect(m_pairExpiry, &QTimer::timeout, this, &SyncBridge::stopPairing);
 
     m_watcher = new QFileSystemWatcher(this);
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { queueSync(); });
@@ -143,9 +153,19 @@ bool SyncBridge::init(const QString &dbPath)
     applyAutoSync();
     refreshChannel();
     refreshConflicts();
+    emit lastSyncChanged();
     ensureDeviceId();
+    m_sendTargetDevice = m_db.meta(QStringLiteral("send_target_device"));
+    refreshOutbox();
     refreshPairedDevices();
     startWatchers();
+
+    // 对称发起的前提：配对过的两端都要能被对方连到。
+    // 没有同步根时服务端没有东西可服务，等用户加了文件夹再开。
+    if (!m_roots.isEmpty() && !m_netRunning
+        && (hasPeerCredentials() || !m_db.allDevices().isEmpty()))
+        startNetServer();
+
     setStatus(m_roots.isEmpty() || !hasPeerCredentials()
                   ? QStringLiteral("请先添加要同步的文件夹，并与主机配对")
                   : QStringLiteral("尚未同步"));
@@ -160,6 +180,9 @@ void SyncBridge::setConfigManager(ConfigManager *cfg)
 // ---- getters ----
 
 QString SyncBridge::statusText() const    { return m_statusText; }
+qlonglong SyncBridge::lastSyncAt() const  { return m_lastSyncAt; }
+bool    SyncBridge::lastSyncOk() const    { return m_lastSyncOk; }
+QString SyncBridge::lastSyncSummary() const { return m_lastSyncSummary; }
 bool    SyncBridge::busy() const          { return m_busy; }
 int     SyncBridge::progress() const      { return m_progress; }
 QVariantList SyncBridge::conflicts() const { return m_conflicts; }
@@ -186,6 +209,26 @@ void SyncBridge::setStatus(const QString &text)
         return;
     m_statusText = text;
     emit statusTextChanged();
+}
+
+void SyncBridge::setLastSync(qlonglong at, bool ok, const QString &summary)
+{
+    const QString normalized = summary.isNull() ? QStringLiteral("") : summary;
+    if (m_lastSyncAt == at && m_lastSyncOk == ok && m_lastSyncSummary == normalized)
+        return;
+
+    m_lastSyncAt      = at;
+    m_lastSyncOk      = ok;
+    m_lastSyncSummary = normalized;
+    m_db.setMeta(QStringLiteral("last_sync_at"), QString::number(at));
+    m_db.setMeta(QStringLiteral("last_sync_ok"), ok ? QStringLiteral("1") : QStringLiteral("0"));
+    m_db.setMeta(QStringLiteral("last_sync_summary"), normalized);
+    emit lastSyncChanged();
+}
+
+void SyncBridge::clearLastSync()
+{
+    setLastSync(0, false, QStringLiteral(""));
 }
 
 void SyncBridge::setBusy(bool b)
@@ -394,7 +437,14 @@ void SyncBridge::addRoot(const QString &localPath)
     if (m_config)
         m_config->setSyncRoots(m_roots);
     emit rootsChanged();
+    clearLastSync();
     startWatchers();
+    if (!m_netRunning && (hasPeerCredentials() || !m_db.allDevices().isEmpty()))
+        startNetServer();
+    // 新加入的文件夹需要首轮对齐；延后两秒等服务端拿到监听端口，
+    // 这样本轮 Hello 能把本机端口带过去，主机之后就能反连。
+    if (hasPeerCredentials() || !m_db.allDevices().isEmpty())
+        queueSync();
     setStatus(QStringLiteral("已添加：") + alias);
 }
 
@@ -413,6 +463,7 @@ void SyncBridge::removeRoot(const QString &alias)
     if (m_config)
         m_config->setSyncRoots(m_roots);
     emit rootsChanged();
+    clearLastSync();
     startWatchers();
     setStatus(QStringLiteral("已移除：") + alias);
 }
@@ -447,6 +498,7 @@ void SyncBridge::setRootAlias(const QString &oldAlias, const QString &newAlias)
         if (m_config)
             m_config->setSyncRoots(m_roots);
         emit rootsChanged();
+        clearLastSync();
         setStatus(QStringLiteral("别名已改为：") + fresh);
         return;
     }
@@ -516,14 +568,18 @@ void SyncBridge::refreshChannel()
         const Sync::Net::PeerAddress parsed =
             Sync::Net::parsePeerAddress(m_config->syncPeerAddress(),
                                        quint16(m_config->syncPort()));
-        if (parsed.ok)
-            peer = QStringLiteral("%1:%2").arg(parsed.host).arg(parsed.port);
+        if (parsed.ok) {
+            const QString displayName = m_config->syncPeerName().trimmed();
+            peer = displayName.isEmpty()
+                       ? QStringLiteral("%1:%2").arg(parsed.host).arg(parsed.port)
+                       : displayName;
+        }
     }
     if (ch != m_activeChannel) {
         m_activeChannel = ch;
         emit activeChannelChanged();
     }
-    if (!peer.isEmpty() && peer != m_peerName) {
+    if (peer != m_peerName) {
         m_peerName = peer;
         emit peerNameChanged();
     }
@@ -608,9 +664,12 @@ QString SyncBridge::pairStatus() const
         return QStringLiteral("未配对：缺对端证书指纹");
     if (m_config->syncPeerSecret().isEmpty())
         return QStringLiteral("未配对：缺设备口令（上次配对可能没走完）");
-    return QStringLiteral("已配对：%1:%2")
-        .arg(m_config->syncPeerAddress())
-        .arg(m_config->syncPort());
+    const QString name = m_config->syncPeerName().trimmed();
+    const QString address = QStringLiteral("%1:%2")
+                                .arg(m_config->syncPeerAddress())
+                                .arg(m_config->syncPort());
+    return name.isEmpty() ? QStringLiteral("已配对：%1").arg(address)
+                          : QStringLiteral("已配对：%1（%2）").arg(name, address);
 }
 
 void SyncBridge::refreshPairState()
@@ -674,13 +733,69 @@ void SyncBridge::refreshPairedDevices()
     for (const DeviceRecord &rec : records) {
         QVariantMap one;
         one.insert(QStringLiteral("deviceId"), rec.deviceId);
+        one.insert(QStringLiteral("name"), rec.name);
         one.insert(QStringLiteral("fingerprint"), rec.fingerprint);
         one.insert(QStringLiteral("pairedAt"), rec.pairedAt);
         one.insert(QStringLiteral("lastSeenAt"), rec.lastSeenAt);
+        one.insert(QStringLiteral("lastAddress"), rec.lastAddress);
+        one.insert(QStringLiteral("lastPort"), int(rec.lastPort));
+        one.insert(QStringLiteral("reachable"),
+                   !rec.lastAddress.isEmpty() && rec.lastPort > 0);
         list.append(one);
     }
     m_pairedDevices = list;
     emit pairedDevicesChanged();
+    refreshSendTarget();
+}
+
+void SyncBridge::refreshSendTarget()
+{
+    QString firstReachable;
+    bool targetExists = false;
+    bool targetReachable = false;
+
+    for (const QVariant &v : m_pairedDevices) {
+        const QVariantMap dev = v.toMap();
+        const QString id = dev.value(QStringLiteral("deviceId")).toString();
+        const bool reachable = dev.value(QStringLiteral("reachable")).toBool();
+        if (reachable && firstReachable.isEmpty())
+            firstReachable = id;
+        if (id == m_sendTargetDevice) {
+            targetExists = true;
+            targetReachable = reachable;
+        }
+    }
+
+    const bool hasQueue = !m_outboxList.isEmpty() || m_flushBusy;
+    QString next = m_sendTargetDevice;
+    if (next.isEmpty()
+        || (!targetExists && !hasQueue)
+        || (targetExists && !targetReachable && !hasQueue)) {
+        next = firstReachable;
+    }
+    if (next == m_sendTargetDevice)
+        return;
+    m_sendTargetDevice = next;
+    m_db.setMeta(QStringLiteral("send_target_device"), next);
+    emit sendTargetChanged();
+}
+
+void SyncBridge::setSendTargetDevice(const QString &deviceId)
+{
+    if (deviceId == m_sendTargetDevice)
+        return;
+    if (!m_outboxList.isEmpty() || m_flushBusy) {
+        setSendStatus(QStringLiteral("先清空待发送队列，再切换接收设备"));
+        return;
+    }
+    const std::optional<DeviceRecord> rec = m_db.device(deviceId);
+    if (!rec || rec->lastAddress.isEmpty() || rec->lastPort == 0) {
+        setSendStatus(QStringLiteral("这台设备还没连上来过，等它连一次后再选"));
+        return;
+    }
+    m_sendTargetDevice = deviceId;
+    m_db.setMeta(QStringLiteral("send_target_device"), deviceId);
+    emit sendTargetChanged();
 }
 
 void SyncBridge::startNetServer()
@@ -733,14 +848,19 @@ void SyncBridge::startNetServer()
     // 投递直接落进收件箱：对端 push `_inbox/<发送者>/<文件>`，服务端就写到收件箱里，
     // 不再先攒在同步根下面等人来领（那样用户会在自己的同步范围里看到异物）。
     const QString deliveryRoot = inboxPath();
+    const QString selfName = m_deviceName;
+    const QString myDeviceId = ensureDeviceId();
     m_netRunning = true;
     setNetStatus(QStringLiteral("正在监听 %1 端口…").arg(wantPort));
 
-    m_netThread = QThread::create([this, identity, roots, wantPort, deliveryRoot] {
+    m_netThread = QThread::create([this, identity, roots, wantPort, deliveryRoot,
+                                   selfName, myDeviceId] {
         auto *server = new Sync::Net::SyncServer(identity, [this](const QString &deviceId) {
             QMutexLocker locker(&m_netMutex);
             return m_netSecrets.value(deviceId);
         });
+        server->setDeviceName(selfName);
+        server->setDeviceId(myDeviceId);
         server->setPairSink([this](const Sync::Net::SyncServer::PairedDevice &dev) {
             {
                 QMutexLocker locker(&m_netMutex);
@@ -750,20 +870,33 @@ void SyncBridge::startNetServer()
             QMetaObject::invokeMethod(this, [this, dev] {
                 DeviceRecord rec;
                 rec.deviceId = dev.deviceId;
+                rec.name = dev.name;
                 rec.fingerprint = dev.fingerprint;
                 rec.secret = dev.secret;
                 rec.pairedAt = dev.pairedAt;
                 rec.lastSeenAt = dev.pairedAt;
+                rec.lastAddress = dev.lastAddress;
+                rec.lastPort = dev.lastPort;
                 if (!m_db.upsertDevice(rec))
                     setNetStatus(QStringLiteral("配对成功，但写入 devices 表失败"));
                 else
                     setNetStatus(QStringLiteral("已配对设备「%1」").arg(dev.name));
                 refreshPairedDevices();
-                emit pairChanged();
+                clearPairingState();
             }, Qt::QueuedConnection);
         });
 
         server->setDeliveryRoot(deliveryRoot);
+
+        QObject::connect(server, &Sync::Net::SyncServer::peerReachable, this,
+                         [this](const QString &deviceId, const QString &address, quint16 port) {
+                             if (!m_db.updateDeviceEndpoint(deviceId, address, port))
+                                 return;
+                             Logger::get().info("SyncBridge: 设备 {} 可达地址 {}:{}",
+                                                deviceId.toStdString(),
+                                                address.toStdString(), int(port));
+                             refreshPairedDevices();
+                         }, Qt::QueuedConnection);
 
         if (!server->listen(wantPort, roots)) {
             const QString err = server->lastError();
@@ -785,6 +918,7 @@ void SyncBridge::startNetServer()
         const QString fingerprint = identity.fingerprint;
         QMetaObject::invokeMethod(this, [this, actualPort, fingerprint] {
             m_netAddresses = addressCandidates(actualPort);
+            m_netListenPort = actualPort;
             const QString host = localIpv4().isEmpty() ? m_deviceName : localIpv4();
             m_netAddress = QStringLiteral("%1:%2").arg(host).arg(actualPort);
             setNetStatus(QStringLiteral("正在监听 %1 · 本机指纹 %2")
@@ -808,6 +942,7 @@ void SyncBridge::startNetServer()
         if (m_netThread == thread) {
             m_netThread = nullptr;
             m_netRunning = false;
+            m_netListenPort = 0;
             m_netAddress.clear();
             m_netAddresses.clear();
             emit netChanged();
@@ -849,7 +984,7 @@ QString SyncBridge::selfCheck()
     QStringList lines;
 
     lines << (m_netRunning ? QStringLiteral("✓ 监听：正在监听 TCP %1").arg(port)
-                           : QStringLiteral("· 监听：未开启（主机要先点「开始监听」）"));
+                           : QStringLiteral("· 监听：未开启（对方连不进来，需点「开启本机连接」）"));
 
     if (m_netAddresses.isEmpty()) {
         lines << QStringLiteral("· 地址：还没有可用的 IPv4 地址");
@@ -889,10 +1024,20 @@ QString SyncBridge::selfCheck()
                   ? QStringLiteral("· IPv6：有公网单播地址（能否直连还取决于运营商是否放行进站）")
                   : QStringLiteral("· IPv6：只有链路本地（跨公网直连走 Tailscale 或端口映射）"));
 
-    lines << (hasPeerCredentials()
-                  ? QStringLiteral("✓ 配对：已记住主机 %1")
-                        .arg(m_config ? m_config->syncPeerAddress() : QString())
-                  : QStringLiteral("· 配对：未配对（连接方要填主机地址 + 6 位码）"));
+    if (hasPeerCredentials()) {
+        lines << QStringLiteral("✓ 配对：已记住主机 %1")
+                     .arg(m_config ? m_config->syncPeerAddress() : QString());
+    } else if (!m_db.allDevices().isEmpty()) {
+        int reachable = 0;
+        for (const DeviceRecord &rec : m_db.allDevices()) {
+            if (!rec.lastAddress.isEmpty() && rec.lastPort > 0)
+                ++reachable;
+        }
+        lines << QStringLiteral("✓ 配对：主机模式，已授权 %1 台设备（%2 台可反连）")
+                     .arg(m_db.allDevices().size()).arg(reachable);
+    } else {
+        lines << QStringLiteral("· 配对：未配对");
+    }
 
     return lines.join(QLatin1Char('\n'));
 }
@@ -930,12 +1075,20 @@ void SyncBridge::stopNetServerImpl(bool waitForThread)
         Logger::get().warn("SyncBridge: 直连服务端未在 5 秒内退出");
 
     m_netRunning = false;
-    m_pairActive = false;
-    if (!m_pairCode.isEmpty()) {
-        m_pairCode.clear();
-        emit pairChanged();
-    }
+    m_netListenPort = 0;
+    clearPairingState();
     setNetStatus(QStringLiteral("监听已停止"));
+}
+
+void SyncBridge::clearPairingState()
+{
+    if (m_pairExpiry)
+        m_pairExpiry->stop();
+    const bool changed = m_pairActive || !m_pairCode.isEmpty();
+    m_pairActive = false;
+    m_pairCode.clear();
+    if (changed)
+        emit pairChanged();
 }
 
 void SyncBridge::startPairing()
@@ -961,6 +1114,8 @@ void SyncBridge::startPairing()
 
     m_pairCode = code;
     m_pairActive = !code.isEmpty();
+    if (m_pairActive && m_pairExpiry)
+        m_pairExpiry->start(300 * 1000);
     emit pairChanged();
     setNetStatus(m_pairActive
                      ? QStringLiteral("配对窗口已打开：把 %1 念给对方，5 分钟内有效、只能用一次").arg(code)
@@ -978,9 +1133,7 @@ void SyncBridge::stopPairing()
                                       Qt::BlockingQueuedConnection);
         }
     }
-    m_pairActive = false;
-    m_pairCode.clear();
-    emit pairChanged();
+    clearPairingState();
     if (m_netRunning)
         setNetStatus(QStringLiteral("配对窗口已关闭"));
 }
@@ -1016,6 +1169,7 @@ void SyncBridge::pairWithPeer(const QString &address, const QString &code)
     peer.port = parsed.port;
     peer.expectedFingerprint = m_config->syncPeerFingerprint();   // 换主机时先清空
     peer.deviceId = ensureDeviceId();                              // PairHello 必带，空了服务端拒
+    peer.localListenPort = m_netListenPort;                        // 主机据此反连回来
     peer.timeoutMs = 15000;
     const QString clientName = m_deviceName;
     const QString clientFingerprint = identity.fingerprint;
@@ -1034,6 +1188,34 @@ void SyncBridge::pairWithPeer(const QString &address, const QString &code)
             m_config->setSyncPort(int(peer.port));
             m_config->setSyncPeerFingerprint(outcome.serverFingerprint);
             m_config->setSyncPeerSecret(QString::fromLatin1(outcome.deviceSecret.toBase64()));
+            m_config->setSyncPeerName(outcome.serverName);
+
+            // 反向认证：本机也记下主机，主机反连时本机的服务端才认得出它。
+            if (!outcome.hostDeviceId.isEmpty() && !outcome.deviceSecret.isEmpty()) {
+                DeviceRecord hostRec;
+                hostRec.deviceId    = outcome.hostDeviceId;
+                hostRec.name        = outcome.serverName;
+                hostRec.fingerprint = outcome.serverFingerprint;
+                hostRec.secret      = outcome.deviceSecret;
+                hostRec.pairedAt    = QDateTime::currentSecsSinceEpoch();
+                hostRec.lastSeenAt  = hostRec.pairedAt;
+                hostRec.lastAddress = peer.host;
+                hostRec.lastPort    = peer.port;
+                m_db.upsertDevice(hostRec);
+                {
+                    QMutexLocker locker(&m_netMutex);
+                    m_netSecrets.insert(hostRec.deviceId, hostRec.secret);
+                }
+                refreshPairedDevices();
+            }
+
+            if (!m_roots.isEmpty()) {
+                if (!m_netRunning)
+                    startNetServer();
+                queueSync();
+            }
+            clearLastSync();
+            refreshChannel();
             setNetStatus(QStringLiteral("已配对到 %1:%2，同步会走直连").arg(peer.host).arg(peer.port));
             emit pairingFinished(true, QStringLiteral("配对成功"));
         }, Qt::QueuedConnection);
@@ -1046,9 +1228,24 @@ void SyncBridge::unpairPeer()
 {
     if (!m_config)
         return;
+    const QString oldFingerprint = m_config->syncPeerFingerprint();
+    if (!oldFingerprint.isEmpty()) {
+        for (const DeviceRecord &rec : m_db.allDevices()) {
+            if (rec.fingerprint.compare(oldFingerprint, Qt::CaseInsensitive) != 0)
+                continue;
+            {
+                QMutexLocker locker(&m_netMutex);
+                m_netSecrets.remove(rec.deviceId);
+            }
+            m_db.removeDevice(rec.deviceId);
+        }
+    }
     m_config->setSyncPeerFingerprint(QString());
     m_config->setSyncPeerSecret(QString());
     m_config->setSyncPeerAddress(QString());
+    m_config->setSyncPeerName(QString());
+    clearLastSync();
+    refreshPairedDevices();
     setNetStatus(QStringLiteral("已解除与本机的直连配对"));
     refreshChannel();
     emit pairingFinished(true, QStringLiteral("已解除配对"));
@@ -1072,6 +1269,7 @@ void SyncBridge::forgetDevice(const QString &deviceId)
 
 int SyncBridge::outboxCount() const { return m_outboxList.size(); }
 QVariantList SyncBridge::outboxList() const { return m_outboxList; }
+QString SyncBridge::sendTargetDevice() const { return m_sendTargetDevice; }
 
 bool SyncBridge::peerForDelivery(Sync::Net::NetPeer *peer) const
 {
@@ -1088,7 +1286,26 @@ bool SyncBridge::peerForDelivery(Sync::Net::NetPeer *peer) const
     peer->expectedFingerprint = m_config->syncPeerFingerprint();
     peer->deviceSecret        = QByteArray::fromBase64(m_config->syncPeerSecret().toLatin1());
     peer->deviceId            = const_cast<SyncBridge *>(this)->ensureDeviceId();
+    peer->localListenPort     = m_netListenPort;
     return !peer->deviceSecret.isEmpty();
+}
+
+bool SyncBridge::peerForDevice(const QString &deviceId, Sync::Net::NetPeer *peer) const
+{
+    if (!peer || deviceId.isEmpty())
+        return false;
+
+    const std::optional<DeviceRecord> rec = m_db.device(deviceId);
+    if (!rec || rec->lastAddress.isEmpty() || rec->lastPort == 0 || rec->secret.isEmpty())
+        return false;
+
+    peer->host                = rec->lastAddress;
+    peer->port                = rec->lastPort;
+    peer->expectedFingerprint = rec->fingerprint;
+    peer->deviceSecret        = rec->secret;
+    peer->deviceId            = const_cast<SyncBridge *>(this)->ensureDeviceId();
+    peer->localListenPort     = m_netListenPort;
+    return true;
 }
 
 QString SyncBridge::deliveryRelPath(const QString &localPath) const
@@ -1129,6 +1346,17 @@ void SyncBridge::queueSend(const QStringList &paths)
     if (paths.isEmpty())
         return;
 
+    if (!hasPeerCredentials()) {
+        Sync::Net::NetPeer probe;
+        if (!peerForDevice(m_sendTargetDevice, &probe)) {
+            refreshSendTarget();
+            if (!peerForDevice(m_sendTargetDevice, &probe)) {
+                setSendStatus(QStringLiteral("对方还没连上来过，等它连一次后再发送"));
+                return;
+            }
+        }
+    }
+
     int queued = 0;
     for (const QString &raw : paths) {
         const QString path = toLocalPath(raw.trimmed());
@@ -1165,6 +1393,7 @@ void SyncBridge::removeQueuedItem(qint64 id)
         return;
     }
     refreshOutbox();
+    refreshSendTarget();
     setSendStatus(QStringLiteral("已从队列移除"));
 }
 
@@ -1180,9 +1409,19 @@ void SyncBridge::sendQueuedNow()
     }
 
     Sync::Net::NetPeer peer;
-    if (!peerForDelivery(&peer)) {
-        setSendStatus(QStringLiteral("还没和主机配对，文件先留在队列里"));
-        return;
+    if (hasPeerCredentials()) {
+        if (!peerForDelivery(&peer)) {
+            setSendStatus(QStringLiteral("还没和主机配对，文件先留在队列里"));
+            return;
+        }
+    } else {
+        if (!peerForDevice(m_sendTargetDevice, &peer)) {
+            refreshSendTarget();
+            if (!peerForDevice(m_sendTargetDevice, &peer)) {
+                setSendStatus(QStringLiteral("还没有可送达的设备：等对方连上来一次后再发送"));
+                return;
+            }
+        }
     }
 
     m_flushBusy = true;
@@ -1232,6 +1471,7 @@ void SyncBridge::sendQueuedNow()
             m_flushBusy = false;
             setSending(false);
             refreshOutbox();
+            refreshSendTarget();
             setSendStatus(QStringLiteral("发送完成：成功 %1，失败 %2").arg(sent).arg(failed));
             emit deliveryFinished(sent, failed);
         }, Qt::QueuedConnection);
@@ -1345,16 +1585,53 @@ void SyncBridge::syncNow()
         return;
     }
 
-    if (!hasPeerCredentials()) {
-        // 主机模式：这台机器是服务端，自己没有「到主机」的凭据 —— 同步由对方发起，
-        // 它连过来拉走这边的文件。所以这里不是错误，别按警告刷屏（自动同步会反复触发）。
-        if (!m_db.allDevices().isEmpty()) {
-            setStatus(QStringLiteral("主机模式：等你配对的设备点「立即同步」来拉取"));
+    // 一轮同步要连谁：连接方连主机；主机反连"连过我、记下了地址"的设备。
+    struct Round
+    {
+        Sync::Net::NetPeer peer;
+        QString            baselineKey;
+    };
+    QList<Round> rounds;
+
+    if (hasPeerCredentials()) {
+        const Sync::Net::PeerAddress parsed =
+            Sync::Net::parsePeerAddress(m_config->syncPeerAddress(),
+                                       quint16(m_config->syncPort()));
+        if (!parsed.ok) {
+            setStatus(QStringLiteral("直连地址无效：") + parsed.error);
             return;
         }
-        setStatus(QStringLiteral("请先与主机配对，或在下面「直连」里等对方连过来"));
-        Logger::get().warn("SyncBridge: 跳过同步（同步根 {} 个，没有配对凭据）", m_roots.size());
-        return;
+        Sync::Net::NetPeer peer;
+        peer.host                = parsed.host;
+        peer.port                = parsed.port;
+        peer.expectedFingerprint = m_config->syncPeerFingerprint();
+        peer.deviceId            = ensureDeviceId();
+        peer.deviceSecret        = QByteArray::fromBase64(m_config->syncPeerSecret().toLatin1());
+        peer.localListenPort     = m_netListenPort;
+
+        // 基线按设备隔开；连接方的"对端"是配对时记下的主机
+        QString baselineKey = QStringLiteral("host");
+        const QString hostFp = m_config->syncPeerFingerprint();
+        for (const DeviceRecord &dev : m_db.allDevices()) {
+            if (dev.fingerprint.compare(hostFp, Qt::CaseInsensitive) == 0) {
+                baselineKey = dev.deviceId;
+                break;
+            }
+        }
+        rounds.append(Round{ peer, baselineKey });
+    } else {
+        const QList<DeviceRecord> devices = m_db.allDevices();
+        for (const DeviceRecord &dev : devices) {
+            Sync::Net::NetPeer peer;
+            if (peerForDevice(dev.deviceId, &peer))
+                rounds.append(Round{ peer, dev.deviceId });
+        }
+        if (rounds.isEmpty()) {
+            setStatus(devices.isEmpty()
+                          ? QStringLiteral("请先与另一台电脑配对")
+                          : QStringLiteral("等对方连接一次、记下地址后，这里就能主动同步"));
+            return;
+        }
     }
 
     setBusy(true);
@@ -1371,24 +1648,7 @@ void SyncBridge::syncNow()
     const QString name   = m_deviceName;
     const QString dbPath = m_dbPath;
 
-    // 已配对就再挂一条直连通道；参数在这里定死，避免工作线程里碰 m_config
-    Sync::Net::NetPeer netPeer;
-    if (hasPeerCredentials()) {
-        const Sync::Net::PeerAddress parsed =
-            Sync::Net::parsePeerAddress(m_config->syncPeerAddress(),
-                                       quint16(m_config->syncPort()));
-        if (parsed.ok) {
-            netPeer.host = parsed.host;
-            netPeer.port = parsed.port;
-            netPeer.expectedFingerprint = m_config->syncPeerFingerprint();
-            netPeer.deviceId = ensureDeviceId();
-            netPeer.deviceSecret = QByteArray::fromBase64(m_config->syncPeerSecret().toLatin1());
-        } else {
-            Logger::get().warn("SyncBridge: 直连地址无效（{}）", parsed.error.toStdString());
-        }
-    }
-
-    m_worker = QThread::create([this, roots, name, dbPath, netPeer] {
+    m_worker = QThread::create([this, roots, name, dbPath, rounds] {
         // 工作线程自带独立连接名 —— QSqlDatabase 连接不可跨线程
         Sync::SyncResult r;
         SyncDatabase workerDb(QStringLiteral("sync_worker"));
@@ -1396,22 +1656,39 @@ void SyncBridge::syncNow()
             r.status  = Sync::SyncResult::Aborted;
             r.message = QStringLiteral("无法打开 sync.db");
         } else {
-            Sync::SyncEngine engine;
-            engine.setDatabase(&workerDb);
-            engine.setRoots(roots);
-            engine.setDeviceName(name);
+            for (const Round &round : rounds) {
+                Sync::SyncEngine engine;
+                engine.setDatabase(&workerDb);
+                engine.setRoots(roots);
+                engine.setDeviceName(name);
+                engine.setBaselineDevice(round.baselineKey);
 
-            QList<std::shared_ptr<Sync::ITransport>> transports;
-            if (!netPeer.deviceSecret.isEmpty() && !netPeer.host.isEmpty()) {
-                transports.append(std::make_shared<Sync::Net::NetTransport>(netPeer));
-                Logger::get().info("SyncBridge: 已挂载直连通道 {}:{}", netPeer.host.toStdString(), netPeer.port);
+                QList<std::shared_ptr<Sync::ITransport>> transports;
+                transports.append(std::make_shared<Sync::Net::NetTransport>(round.peer));
+                engine.setTransports(transports);
+
+                connect(&engine, &Sync::SyncEngine::progress, this, &SyncBridge::onEngineProgress);
+                connect(&engine, &Sync::SyncEngine::fileHandled, this, &SyncBridge::onEngineFileHandled);
+
+                Logger::get().info("SyncBridge: 直连 {}:{}（基线 {}）",
+                                   round.peer.host.toStdString(), round.peer.port,
+                                   round.baselineKey.toStdString());
+                const Sync::SyncResult one = engine.sync();
+                if (rounds.size() == 1) {
+                    r = one;
+                } else {
+                    if (one.status != Sync::SyncResult::Ok)
+                        r.status = one.status;
+                    r.uploaded   += one.uploaded;
+                    r.downloaded += one.downloaded;
+                    r.conflicts  += one.conflicts;
+                    r.deleted    += one.deleted;
+                    r.failed     += one.failed;
+                    r.bytesMoved += one.bytesMoved;
+                    if (!one.message.isEmpty())
+                        r.message = one.message;
+                }
             }
-            engine.setTransports(transports);
-
-            connect(&engine, &Sync::SyncEngine::progress, this, &SyncBridge::onEngineProgress);
-            connect(&engine, &Sync::SyncEngine::fileHandled, this, &SyncBridge::onEngineFileHandled);
-
-            r = engine.sync();
             workerDb.close();
         }
 
@@ -1472,6 +1749,31 @@ void SyncBridge::onSyncFinished(const Sync::SyncResult &r)
         s = r.message.isEmpty() ? QStringLiteral("同步未完成") : r.message;
         break;
     }
+
+    bool ok = r.status == Sync::SyncResult::Ok && r.failed == 0;
+    QString summary;
+    if (r.status == Sync::SyncResult::Ok) {
+        QStringList parts;
+        if (r.uploaded > 0)
+            parts << QStringLiteral("上传 %1").arg(r.uploaded);
+        if (r.downloaded > 0)
+            parts << QStringLiteral("下载 %1").arg(r.downloaded);
+        if (r.deleted > 0)
+            parts << QStringLiteral("删除 %1").arg(r.deleted);
+        if (r.conflicts > 0)
+            parts << QStringLiteral("冲突 %1").arg(r.conflicts);
+        if (r.failed > 0)
+            parts << QStringLiteral("失败 %1").arg(r.failed);
+        summary = parts.isEmpty() ? QStringLiteral("已是最新") : parts.join(QStringLiteral(" · "));
+    } else if (r.status == Sync::SyncResult::Busy) {
+        summary = QStringLiteral("另一台电脑正在同步");
+    } else if (r.status == Sync::SyncResult::Aborted) {
+        summary = QStringLiteral("同步被中断");
+    } else {
+        summary = QStringLiteral("连不上另一台电脑");
+    }
+    setLastSync(QDateTime::currentSecsSinceEpoch(), ok, summary);
+
     setStatus(s);
     if (r.status == Sync::SyncResult::Ok)
         Logger::get().info("SyncBridge: {}", s.toStdString());
