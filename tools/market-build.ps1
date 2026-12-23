@@ -31,7 +31,9 @@ $plugins = @(
     @{ Dir = 'examples\text-tools';   Categories = @('工具', '文本') },
     @{ Dir = 'examples\color-tools';  Categories = @('工具', '设计') },
     @{ Dir = 'examples\unit-convert'; Categories = @('工具', '换算') },
-    @{ Dir = 'examples\pomodoro';     Categories = @('效率') }
+    @{ Dir = 'examples\pomodoro';     Categories = @('效率') },
+    @{ Dir = 'examples\ppt-outline';  Categories = @('效率', '演示') },
+    @{ Dir = 'examples\ppt-defense';  Categories = @('效率', '演示') }
 )
 
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null

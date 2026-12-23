@@ -3,6 +3,7 @@
 #include "core/Logger.h"
 #include "core/plugin/JsSearchProvider.h"
 #include "core/plugin/PluginCatalog.h"
+#include "core/plugin/PluginPptxService.h"
 #include "core/plugin/PluginInstaller.h"
 #include "core/plugin/PluginLoader.h"
 #include "core/plugin/PluginRegistry.h"
@@ -123,6 +124,16 @@ PluginManager::PluginManager(PluginRegistry *registry, PluginLoader *loader, QOb
         },
         [](const PluginManifest &manifest) {
             return manifest.permissions.contains(QLatin1String(capability::kSound));
+        });
+
+    // PPTX：生成演示文稿并写文件。按 fs.write 门控——"能写文件"是能力，
+    // 而且这个服务写到哪里由用户（保存框）或宿主（文档目录）决定，插件拿不到任意路径。
+    m_services.registerService(QLatin1String(service::kPptx),
+        [](PluginHost *, const PluginManifest &) {
+            return new PluginPptxService();
+        },
+        [](const PluginManifest &manifest) {
+            return manifest.permissions.contains(QLatin1String(capability::kFsWrite));
         });
 
     if (m_loader) {

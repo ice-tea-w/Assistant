@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "id": "com.assistant.ppt.outline",
+  "name": "大纲转 PPT",
+  "version": "1.0.0",
+  "description": "把提纲文本变成 PPT：封面、章节页、要点页，一键生成 .pptx",
+  "author": "AssistantTeam",
+  "license": "MIT",
+  "icon": "📊",
+  "runtime": "qml",
+  "engines": { "assistant": ">=0.3.0", "api": ">=2.0.0" },
+  "main": "main.qml",
+  "permissions": ["fs.write"],
+  "inject": ["settings", "notify", "pptx"],
+  "contributes": {
+    "pages": [
+      { "id": "ppt", "title": "大纲转 PPT", "icon": "📊", "source": "Page.qml" }
+    ]
+  }
+}

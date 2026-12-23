@@ -13,6 +13,7 @@
 #include "core/plugin/PluginInstaller.h"
 #include "core/plugin/PluginManager.h"
 #include "core/plugin/JsSearchProvider.h"
+#include "core/plugin/PluginPptxService.h"
 #include "core/plugin/PluginServices.h"
 #include "core/plugin/PluginSpec.h"
 #include "core/plugin/PluginManifest.h"
@@ -1533,6 +1534,157 @@ QtObject {
 }
 
 // ---------------------------------------------------------------------------
+// pptx：生成演示文稿（母版 + 自建 slide XML）
+// ---------------------------------------------------------------------------
+
+void testPptxService()
+{
+    SECTION("pptx 服务 / 生成 .pptx 的结构与内容");
+
+    ScratchDir scratch;
+    if (!scratch.isValid()) { CHECK(false); return; }
+
+    const QString outDir = scratch.path + QStringLiteral("/ppt-out");
+    PluginPptxService service(outDir);
+
+    CHECK(service.themes().size() == 4);
+
+    QVariantList slides;
+    slides << QVariantMap{ { QStringLiteral("title"), QStringLiteral("背景") },
+                           { QStringLiteral("bullets"),
+                             QStringList{ QStringLiteral("第一点"), QStringLiteral("  - 子要点") } } };
+    slides << QVariantMap{ { QStringLiteral("kind"), QStringLiteral("section") },
+                           { QStringLiteral("title"), QStringLiteral("方法") } };
+    slides << QVariantMap{ { QStringLiteral("title"), QStringLiteral("结果") },
+                           { QStringLiteral("bullets"),
+                             QStringList{ QStringLiteral("数据上升") } } };
+
+    const QVariantMap spec{ { QStringLiteral("theme"), QStringLiteral("academic") },
+                            { QStringLiteral("title"), QStringLiteral("测试演示") },
+                            { QStringLiteral("subtitle"), QStringLiteral("副标题") },
+                            { QStringLiteral("author"), QStringLiteral("tester") },
+                            { QStringLiteral("slides"), slides } };
+
+    const QString path = service.saveTo(spec, QStringLiteral("demo.pptx"));
+    CHECK(!path.isEmpty());
+    CHECK(service.lastError().isEmpty());
+    CHECK(QFileInfo::exists(path));
+    CHECK(QFileInfo(path).size() > 5000);
+
+    QFile f(path);
+    CHECK(f.open(QIODevice::ReadOnly));
+    const QByteArray bytes = f.readAll();
+    CHECK(bytes.startsWith("PK"));
+
+    // 用 miniz 读回来核对：4 页（封面+3）、标题/要点/章节都在
+    mz_zip_archive zip{};
+    CHECK(mz_zip_reader_init_mem(&zip, bytes.constData(),
+                                 static_cast<size_t>(bytes.size()), 0));
+    CHECK(mz_zip_reader_get_num_files(&zip) > 30);
+
+    for (int i = 1; i <= 4; ++i) {
+        const QByteArray name =
+            QStringLiteral("ppt/slides/slide%1.xml").arg(i).toUtf8();
+        CHECK(mz_zip_reader_locate_file(&zip, name.constData(), nullptr, 0) >= 0);
+    }
+
+    const auto readPart = [&zip](const char *name) {
+        size_t size = 0;
+        void *data = mz_zip_reader_extract_file_to_heap(&zip, name, &size, 0);
+        const QByteArray out = data ? QByteArray(static_cast<const char *>(data),
+                                                 static_cast<int>(size))
+                                    : QByteArray();
+        if (data)
+            mz_free(data);
+        return out;
+    };
+
+    const QString cover = QString::fromUtf8(readPart("ppt/slides/slide1.xml"));
+    CHECK(cover.contains(QStringLiteral("测试演示")));
+    CHECK(cover.contains(QStringLiteral("副标题")));
+    CHECK(cover.contains(QStringLiteral("tester")));
+
+    const QString s2 = QString::fromUtf8(readPart("ppt/slides/slide2.xml"));
+    CHECK(s2.contains(QStringLiteral("背景")));
+    CHECK(s2.contains(QStringLiteral("第一点")));
+    CHECK(s2.contains(QStringLiteral("子要点")));
+
+    const QString s3 = QString::fromUtf8(readPart("ppt/slides/slide3.xml"));
+    CHECK(s3.contains(QStringLiteral("PART 01")));
+    CHECK(s3.contains(QStringLiteral("方法")));
+
+    const QString s4 = QString::fromUtf8(readPart("ppt/slides/slide4.xml"));
+    CHECK(s4.contains(QStringLiteral("数据上升")));
+
+    const QString pres = QString::fromUtf8(readPart("ppt/presentation.xml"));
+    CHECK(pres.count(QStringLiteral("<p:sldId ")) == 4);
+
+    mz_zip_reader_end(&zip);
+
+    // 没有 GUI 时 save() 不弹框，直接说明原因
+    PluginPptxService guiLess(scratch.path);
+    CHECK(guiLess.save(spec, QStringLiteral("x")).isEmpty());
+    CHECK(!guiLess.lastError().isEmpty());
+
+    // 空 slides 也要能生成（一页致谢），而不是报错
+    const QString thanks = service.saveTo(
+        QVariantMap{ { QStringLiteral("title"), QStringLiteral("空") },
+                     { QStringLiteral("slides"), QVariantList{} } },
+        QStringLiteral("empty.pptx"));
+    CHECK(!thanks.isEmpty());
+    CHECK(QFileInfo::exists(thanks));
+}
+
+void testPptxServiceGating()
+{
+    SECTION("pptx 服务 / 按 fs.write 门控");
+
+    ScratchDir scratch;
+    if (!scratch.isValid()) { CHECK(false); return; }
+
+    PluginRegistry reg(scratch.pluginRoot());
+    CHECK(reg.load());
+    QQmlEngine engine;
+    PluginLoader loader;
+    loader.setEngine(&engine);
+    PluginManager mgr(&reg, &loader);
+    mgr.setEngine(&engine);
+
+    const auto install = [&](const QString &id, const QByteArray &manifest) {
+        const QString pkg = reg.rootDir() + QLatin1Char('/') + id;
+        QDir().mkpath(pkg);
+        writeTextFile(pkg + QStringLiteral("/plugin.json"), manifest);
+        writeTextFile(pkg + QStringLiteral("/main.qml"), QByteArray(R"(
+import QtQml
+QtObject { property bool hasPptx: host.service("pptx") !== null }
+)"));
+    };
+
+    install(QStringLiteral("com.ppt.ok"), R"({
+        "manifestVersion":1,"id":"com.ppt.ok","name":"能写字","version":"1.0.0",
+        "main":"main.qml","permissions":["fs.write"],"inject":["pptx"]
+    })");
+    install(QStringLiteral("com.ppt.nope"), R"({
+        "manifestVersion":1,"id":"com.ppt.nope","name":"没权限","version":"1.0.0",
+        "main":"main.qml","inject":["pptx"]
+    })");
+
+    CHECK(mgr.discoverUnregistered() == 2);
+
+    mgr.setEnabled(QStringLiteral("com.ppt.ok"), true);
+    CHECK(loader.isLoaded(QStringLiteral("com.ppt.ok")));
+    if (QObject *object = loader.pluginObject(QStringLiteral("com.ppt.ok")))
+        CHECK(object->property("hasPptx").toBool());
+
+    mgr.setEnabled(QStringLiteral("com.ppt.nope"), true);
+    CHECK(!loader.isLoaded(QStringLiteral("com.ppt.nope")));
+    const auto entry = reg.get(QStringLiteral("com.ppt.nope"));
+    CHECK(entry.has_value());
+    if (entry)
+        CHECK(entry->problem.code == QStringLiteral("missing-service"));
+}
+
+// ---------------------------------------------------------------------------
 // sound 服务：按 permissions 门控；播不存在的文件必须失败而不是崩
 // ---------------------------------------------------------------------------
 
@@ -2828,9 +2980,9 @@ void testCatalogSeed()
     CHECK(catalog.isOffline());
 
     const auto entries = catalog.entries();
-    CHECK(entries.size() == 4);
+    CHECK(entries.size() == 6);
 
-    if (entries.size() == 4) {
+    if (entries.size() == 6) {
         // 顺序 = market-build.ps1 的清单顺序
         CHECK(entries.at(0).id == QStringLiteral("com.assistant.texttools"));
         CHECK(entries.at(0).name == QStringLiteral("文本工具"));
@@ -2856,7 +3008,8 @@ void testCatalogSeed()
     CHECK(cats.contains(QStringLiteral("效率")));
     CHECK(cats.contains(QStringLiteral("设计")));
     CHECK(cats.contains(QStringLiteral("换算")));
-    CHECK(cats.size() == 5);
+    CHECK(cats.contains(QStringLiteral("演示")));
+    CHECK(cats.size() == 6);
     // 排序检查：与自身副本排序后应一致
     QStringList sorted = cats;
     sorted.sort(Qt::CaseSensitive);
@@ -2902,10 +3055,10 @@ void testCatalogCache()
     CHECK(catalog.isOffline());
 
     const auto entries = catalog.entries();
-    CHECK(entries.size() == 4);                       // seed，不是缓存里的 1 条
+    CHECK(entries.size() == 6);                       // seed，不是缓存里的 1 条
     for (const MarketEntry &e : entries)
         CHECK(e.id != QStringLiteral("com.stale.one"));
-    if (entries.size() == 4)
+    if (entries.size() == 6)
         CHECK(entries.at(0).id == QStringLiteral("com.assistant.texttools"));
 
     // 内置模式不写缓存：缓存只能由网络拉取产生
@@ -2933,7 +3086,7 @@ void testCatalogCorruptCache()
     PluginCatalog catalog(&reg);
     catalog.fetch(false);          // 走缓存 -> 坏了 -> 应该退回 seed
 
-    CHECK(catalog.entries().size() == 4);   // 不空、不崩
+    CHECK(catalog.entries().size() == 6);   // 不空、不崩
     CHECK(catalog.isOffline());
 }
 
@@ -2955,10 +3108,10 @@ void testCatalogMergeIntoRows()
     CHECK(catalog.entries().isEmpty());
 
     catalog.fetch(true);
-    CHECK(catalog.entries().size() == 4);
+    CHECK(catalog.entries().size() == 6);
 
     // 全部 4 个都可安装
-    CHECK(mgr.availableRows().size() == 4);
+    CHECK(mgr.availableRows().size() == 6);
 
     // 把 texttools 登记为"已安装"，它就该从可安装里消失。
     // 版本从索引里取，别写死——插件内容每次迭代都会升版本。
@@ -2977,7 +3130,7 @@ void testCatalogMergeIntoRows()
     CHECK(reg.upsertAndSave(installed));
 
     const QVariantList available = mgr.availableRows();
-    CHECK(available.size() == 3);
+    CHECK(available.size() == 5);
     for (const QVariant &row : available)
         CHECK(row.toMap().value(QStringLiteral("id")).toString()
               != QStringLiteral("com.assistant.texttools"));
@@ -3165,6 +3318,8 @@ void testInstallFromBuiltInMarket()
         { "com.assistant.colortools", "color" },
         { "com.assistant.units", "units" },
         { "com.assistant.pomodoro", "pomodoro" },
+        { "com.assistant.ppt.outline", "ppt" },
+        { "com.assistant.ppt.defense", "defense" },
     };
 
     for (const BuiltIn &plugin : builtIns) {
@@ -3568,6 +3723,8 @@ int main(int argc, char **argv)
     testSoundServiceGating();
     testJsSearchProviderMapping();
     testSearchProviderExtension();
+    testPptxService();
+    testPptxServiceGating();
 
     testManagerDiscovery();
     testManagerRows();

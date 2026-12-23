@@ -157,7 +157,7 @@ hello-1.0.0.zip
 | `engines.assistant` | 建议 | 兼容的宿主版本区间；省略表示"未声明"（只警告不拒绝） |
 | `engines.api` | 建议 | 需要的**插件 API 版本**区间（如 `">=1.0.0"`）；省略表示不声明。与 `engines.assistant` 是两条独立的轴，见 §7.2 |
 | `main` | ✅（qml） | 入口文件，插件内相对路径 |
-| `permissions` | 建议 | 字符串数组。**服务注入按它门控**（`clipboard` 需要 `clipboard.*`，`sound` 需要 `sound`），其余仍只作声明展示（见 §4.6 / §9） |
+| `permissions` | 建议 | 字符串数组。**服务注入按它门控**（`clipboard` 需要 `clipboard.*`，`sound` 需要 `sound`，`pptx` 需要 `fs.write`），其余仍只作声明展示（见 §4.6 / §9） |
 | `inject` | 可选 | 需要的宿主服务名数组；缺任何一个宿主**拒绝启用**并报 `missing-service`（§4.6） |
 | `contributes.pages` | 可选 | 见 §5 |
 | `contributes.commands` | 可选 | **已解析、尚未生效**（§6） |
@@ -318,6 +318,7 @@ host.addSearchProvider("colors", "颜色", "#", 40, function (text, limit) {
 | `open` | 总是 | `url(value)`（走 `openPath` 的限制） |
 | clipboard | 清单声明 `clipboard.read` / `clipboard.write` | `read()` / `write(text)`，未声明的方向返回空/false |
 | `sound` | 清单声明 `sound` | `play(path)` / `stop()` / `pick()`：播 wav·mp3·wma；`path` 为空播系统提示音；`pick()` 弹系统的音频选择框 |
+| `pptx` | 清单声明 `fs.write` | `save(spec, suggestedName)` 弹保存框 / `saveTo(spec, fileName)` 存到「文档/AssistantPPT」/ `themes()`；插件只给内容（标题、要点、主题），版式与 .pptx 由宿主生成（§4.6.1） |
 
 ```qml
 var clip = host.service("clipboard")
@@ -334,6 +335,39 @@ if (clip && clip.canWrite)
 
 > 这是权限**唯一被真正执行**的地方：没声明 `clipboard.*` 就没有 `clipboard` 服务。
 
+#### 4.6.1 生成 PPT（`pptx` 服务）
+
+插件只提供**内容**，版式、主题与 .pptx 文件由宿主生成——插件不该去拼 OOXML。
+需要清单声明 `permissions: ["fs.write"]` 并 `inject: ["pptx"]`。
+
+```qml
+var svc = host.service("pptx")
+if (svc) {
+    var path = svc.save({
+        theme: "academic",                 // business | minimal | academic | dark
+        title: "项目汇报",
+        subtitle: "2026 年度总结",
+        author: "张三 · 2026 年 12 月",
+        footer: "项目汇报",
+        slides: [
+            { kind: "section", title: "背景", subtitle: "第 1 部分" },
+            { title: "我们做了什么", bullets: ["三个关键改进", "  - 子要点"] }
+        ]
+    }, "项目汇报")                          // 弹保存框；取消返回 ""
+    // 或者 svc.saveTo(spec, "文件名.pptx") —— 直接存到「文档/AssistantPPT」
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `theme` | `business` 商务蓝 / `minimal` 极简 / `academic` 学术绿 / `dark` 深色 |
+| `title` / `subtitle` / `author` / `footer` | 封面与页脚；封面自动生成 |
+| `slides[].kind` | `content`（默认）/ `section`（章节页）/ `end`（致谢页） |
+| `slides[].bullets` | 字符串数组；缩进两格 = 二级要点 |
+
+- `svc.themes()` 返回可选主题 `[{id, label}]`，可直接喂给 QML 的 `Repeater`；
+- 失败时返回空串，原因在 `svc.lastError`；无 GUI 环境 `save()` 不弹框、直接返回空；
+- 生成的文件是 16:9、可编辑的普通 PowerPoint（母版由宿主内置，见 `tools/make-pptx-template.py`）。
 ### 4.7 可回收生命周期（API 2）
 
 三种注册都会返回句柄，宿主在**停用/卸载时按注册的逆序统一回收**：
@@ -588,6 +622,7 @@ Rectangle {
 | **打包 + 算摘要** | `tools/plugin-pack.ps1` | 校验清单 → 打 zip（根目录是 `plugin.json`）→ 输出 sha256 与市场索引条目 |
 | **本地市场演示** | `tools/demo-market.ps1` | 一条命令起本地市场（打包 1.0.0/1.1.0 + 生成索引 + 静态 HTTP），配合 `演示与展示.md` |
 | **内置市场打包** | `tools/market-build.ps1` | 打 zip + 算 sha256 + 重写 `seed-index.json` + 登记 `resources.qrc`（§12.1） |
+| **PPT 母版生成** | `tools/make-pptx-template.py` | 重新生成 `resources/templates/assistant-blank.pptx`（16:9 空白母版；改版式时才需要，需 python-pptx） |
 | **API 金丝雀** | `tests/fixtures/plugin-full/` | 用到 `host` **每一个**属性与方法；改 `PluginHost` 时它会变红 |
 
 两个脚本在本机默认被执行策略挡住，用这个方式跑：
@@ -604,7 +639,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\plugin-pack.ps1 -Plu
 
 ---
 
-## 12. 市场：内置四款插件
+## 12. 市场：内置六款插件
 
 宿主内置了一个**可用**的市场，随安装包提供四个真插件。它们不是"示例数据"——是打好的 zip + sha256，走的是和在线安装**完全同一条**链路：
 
@@ -619,6 +654,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\plugin-pack.ps1 -Plu
 | 颜色工具 `com.assistant.colortools` | 工具/设计 | HEX/RGB/HSL/HSV/CMYK 互转、配色建议、最近颜色、全格式可复制；**搜索框输 `#rrggbb` 直接出 RGB** | **服务注入**（`clipboard`）+ **搜索源**（`search.providers`） |
 | 单位换算 `com.assistant.units` | 工具/换算 | 长度/重量/温度/数据量/面积/体积/速度/时间 8 类互转，带参考与复制 | 页面 + `host.setting` + `clipboard` 服务 |
 | 番茄钟 `com.assistant.pomodoro` | 效率 | 专注/短休息/长休息自动循环（每 4 个长休息）、今日统计、到点响铃（可选自定义音乐） | **`sound` 服务** + **`onDispose` 生命周期**（Timer 与声音自己清） |
+| 大纲转 PPT `com.assistant.ppt.outline` | 效率/演示 | 提纲文本（`#` 页、`##` 章节、`-` 要点）→ 封面 + 要点页，4 套主题 | **`pptx` 服务**（`fs.write` 门控） |
+| 答辩 PPT `com.assistant.ppt.defense` | 效率/演示 | 填题目/汇报人/结构（课程答辩、项目汇报、技术分享、读书报告）→ 目录 + 章节页 + 要点页 + 致谢骨架 | **`pptx` 服务**（`fs.write` 门控） |
 
 想停掉：插件市场 → 该插件 → 关开关（卸载也行；内置包可卸载，和在线安装一致）。
 

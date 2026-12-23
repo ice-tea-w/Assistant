@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "id": "com.assistant.ppt.defense",
+  "name": "答辩 PPT",
+  "version": "1.0.0",
+  "description": "填题目、汇报人、选结构：一键生成答辩/汇报骨架（封面、目录、章节页、要点页）",
+  "author": "AssistantTeam",
+  "license": "MIT",
+  "icon": "🎓",
+  "runtime": "qml",
+  "engines": { "assistant": ">=0.3.0", "api": ">=2.0.0" },
+  "main": "main.qml",
+  "permissions": ["fs.write"],
+  "inject": ["settings", "notify", "pptx"],
+  "contributes": {
+    "pages": [
+      { "id": "defense", "title": "答辩 PPT", "icon": "🎓", "source": "Page.qml" }
+    ]
+  }
+}

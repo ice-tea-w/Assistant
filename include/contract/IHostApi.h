@@ -49,14 +49,15 @@ namespace extension {
 
 inline constexpr char kNavPages[]        = "nav.pages";        ///< 左侧导航页面（有消费者）
 inline constexpr char kCommands[]        = "commands";         ///< 可执行命令（有消费者：插件详情页）
-inline constexpr char kSearchProviders[] = "search.providers"; ///< 搜索源（**尚无消费者**，等 A7）
+inline constexpr char kSearchProviders[] = "search.providers"; ///< 搜索源（有消费者：搜索框）
 
 } // namespace extension
 
 /// 宿主提供的服务名（`host.service(name)` / 清单 `inject`）。
 ///
 /// 可用性按清单判定：`clipboard` 需要 `permissions: ["clipboard.read"]` 或
-/// `["clipboard.write"]`；其余默认可用。这是权限唯一被真正执行的地方。
+/// `["clipboard.write"]`；`sound` 需要 `["sound"]`；`pptx` 需要 `["fs.write"]`。
+/// 其余默认可用。这是权限唯一被真正执行的地方。
 namespace service {
 
 inline constexpr char kSettings[]  = "settings";   ///< 本插件的键值存储
@@ -65,6 +66,7 @@ inline constexpr char kLogger[]    = "logger";     ///< 带插件前缀的日志
 inline constexpr char kClipboard[] = "clipboard";  ///< 剪贴板（按权限门控）
 inline constexpr char kOpen[]      = "open";       ///< 打开 URL/文件（复用 openPath 限制）
 inline constexpr char kSound[]     = "sound";      ///< 播放提示音 / 自定义音乐（按权限门控）
+inline constexpr char kPptx[]      = "pptx";       ///< 生成 .pptx 演示文稿（按权限门控：fs.write）
 
 } // namespace service
 
