@@ -40,6 +40,7 @@ prs = Presentation()
 prs.slide_width = Inches(13.333)
 prs.slide_height = Inches(7.5)
 BLANK = prs.slide_layouts[6]
+TOTAL = 20
 
 
 # ---- helpers ---------------------------------------------------------------
@@ -140,11 +141,12 @@ def header(slide, kicker, title):
     rect(slide, 0.62, 1.32, 0.86, 0.06, fill=BLUE)
 
 
-def footer(slide, num):
+def footer(slide):
+    num = len(prs.slides)
     rect(slide, 0.62, 7.02, 12.1, 0.008, fill=LINE)
     text(slide, 0.62, 7.10, 9.0, 0.26, "Assistant · 文件管理助手 · v0.4.1",
          size=10, color=MUTED, after=0, spacing=0.9)
-    text(slide, 11.4, 7.10, 1.3, 0.26, f"{num} / 15", size=10, color=MUTED,
+    text(slide, 11.4, 7.10, 1.3, 0.26, f"{num} / {TOTAL}", size=10, color=MUTED,
          align=PP_ALIGN.RIGHT, after=0, spacing=0.9)
 
 
@@ -166,6 +168,30 @@ def stat(slide, x, y, w, value, label, h=0.95, vsize=22, lsize=11):
          after=0, spacing=0.9)
     text(slide, x + 0.24, y + 0.60, w - 0.36, 0.3, label, size=lsize, color=MUTED,
          after=0, spacing=0.9)
+
+
+def dtable(slide, x, y, w, cols, rows, widths, header_h=0.40, row_h=0.46, size=11.2,
+           bold_first=False):
+    """自绘表格（不用 PowerPoint 默认表样式）：白底卡片 + 行分隔线。"""
+    body_h = row_h * len(rows)
+    card(slide, x, y, w, header_h + body_h)
+    # 表头
+    cx = x + 0.26
+    for i, col in enumerate(cols):
+        text(slide, cx, y + 0.09, widths[i] - 0.1, 0.28, col, size=11, color=NAVY, bold=True,
+             after=0, spacing=0.9)
+        cx += widths[i]
+    rect(slide, x + 0.22, y + header_h, w - 0.44, 0.008, fill=LINE)
+    # 数据行
+    ry = y + header_h
+    for row in rows:
+        cx = x + 0.26
+        for i, cell in enumerate(row):
+            text(slide, cx, ry + 0.06, widths[i] - 0.12, row_h - 0.1, cell, size=size, color=INK,
+                 bold=(bold_first and i == 0), anchor=MSO_ANCHOR.MIDDLE, after=0, spacing=1.05)
+            cx += widths[i]
+        rect(slide, x + 0.22, ry + row_h, w - 0.44, 0.006, fill="EDF1F6")
+        ry += row_h
 
 
 # ===========================================================================
@@ -204,25 +230,26 @@ picture(s, "insight.png", 7.72, 1.55, 4.98, "v0.4.1 主面板：数据看板")
 # 2 目录
 # ===========================================================================
 s = new_slide()
-header(s, "目录", "本报告的五个部分")
+header(s, "目录", "本报告的内容")
 toc = [
-    ("01", "项目简介", "项目做什么、规模，以及明确不做的部分", "3–4"),
-    ("02", "架构与实现", "分层结构、技术选型、目录结构", "5–6"),
-    ("03", "主要功能", "搜索、文件索引、下载管理、设备同步、安全中心、插件系统", "7–12"),
-    ("04", "测试与文档", "测试数量、文档与打包方式", "13"),
-    ("05", "已知限制与计划", "当前不足与已排定的后续工作", "14"),
+    ("01", "项目简介", "项目做什么、规模、明确不做的部分、功能清单", "3–5"),
+    ("02", "架构与实现", "分层结构、技术选型、目录结构", "6–7"),
+    ("03", "主要功能", "搜索、索引、下载管理、同步、安全中心、工作台、插件", "8–15"),
+    ("04", "测试与文档", "测试数量、文档与打包，以及开发中遇到的问题", "16–17"),
+    ("05", "已知限制与计划", "当前不足与已排定的后续工作", "18"),
+    ("附", "关键概念", "术语解释（快照、三方差集、PathGuard 等）", "19"),
 ]
-y = 1.66
+y = 1.62
 for num, title, desc, pages in toc:
-    card(s, 0.62, y, 12.1, 0.84)
-    text(s, 0.92, y + 0.16, 0.8, 0.5, num, size=20, color=BLUE, bold=True, after=0, spacing=0.9)
-    text(s, 1.78, y + 0.20, 2.6, 0.42, title, size=15.5, color=INK, bold=True, after=0, spacing=0.9)
-    text(s, 4.15, y + 0.24, 7.4, 0.4, desc, size=12.5, color=MUTED, after=0, spacing=0.9)
-    text(s, 11.5, y + 0.26, 0.95, 0.36, pages, size=11, color=MUTED,
+    card(s, 0.62, y, 12.1, 0.70)
+    text(s, 0.92, y + 0.12, 0.8, 0.44, num, size=18, color=BLUE, bold=True, after=0, spacing=0.9)
+    text(s, 1.72, y + 0.16, 2.5, 0.38, title, size=14.5, color=INK, bold=True, after=0, spacing=0.9)
+    text(s, 4.05, y + 0.19, 7.6, 0.36, desc, size=12, color=MUTED, after=0, spacing=0.9)
+    text(s, 11.5, y + 0.20, 0.95, 0.34, pages, size=10.5, color=MUTED,
          align=PP_ALIGN.RIGHT, after=0, spacing=0.9)
-    y += 0.98
+    y += 0.80
 
-text(s, 0.62, 6.70, 12.1, 0.32,
+text(s, 0.62, 6.58, 12.1, 0.32,
      "数据来源：仓库 README、docs/architecture、docs/devlog 与 git 历史；性能数据为开发机 Release 实测；截图为当前构建。",
      size=11, color=MUTED, after=0, spacing=0.95)
 
@@ -258,7 +285,7 @@ for title, desc in trades:
 text(s, 0.62, 6.40, 12.1, 0.32,
      "测试：17 个 ctest 目标、151 个 QTest 用例；插件测试另有 914 条断言。内置 6 个插件。",
      size=11.5, color=MUTED, after=0, spacing=0.95)
-footer(s, 3)
+footer(s)
 
 # ===========================================================================
 # 4 要解决的问题
@@ -288,7 +315,38 @@ for pain, painDesc, sol, solDesc in pairs:
     text(s, 5.94, y + 0.38, 6.55, 0.34, sol, size=13, color=INK, bold=True, after=0, spacing=0.9)
     text(s, 5.94, y + 0.72, 6.54, 0.36, solDesc, size=11.2, color=MUTED, after=0, spacing=0.95)
     y += 1.26
-footer(s, 4)
+footer(s)
+
+# ===========================================================================
+# 功能清单
+# ===========================================================================
+s = new_slide()
+header(s, "01 · 项目简介", "功能清单")
+feature_rows = [
+    ("全局检索", "Alt+Space 唤醒；应用、文件、计算器、插件结果统一排序；上下键选择，回车打开",
+     "ISearchProvider 与 k-way merge"),
+    ("文件索引", "扫描指定根目录；新建、改名、删除约 3 秒内可见；冷启动先可查询，再后台校正",
+     "句柄栈 DFS；ReadDirectoryChangesW；COW 快照"),
+    ("查询语法", ":doc、:img、ext:pdf、in:downloads、size:>10mb、date:7d、-否定、短语",
+     "QueryParser；过滤先于打分"),
+    ("下载收件箱", "识别浏览器和 IM 的下载完成；查重、归档建议、撤销；跟踪文件去向",
+     "完成判定；FileId/quickSig/fullSig；journal"),
+    ("设备同步", "6 位码配对；双向差集同步；冲突保留副本；单文件直发与离线队列",
+     "TLS 1.2+（Schannel）；ASYN v2；PathGuard"),
+    ("插件系统", "插件提供页面、命令和搜索结果；安装、升级、启停、卸载有完整流程",
+     "扩展点；服务注入；onDispose 生命周期"),
+    ("工作台", "待办、笔记、剪贴板历史、数据看板、设置（主题、热键、开机启动、索引范围）",
+     "每个功能独立 SQLite 库与连接"),
+    ("安全中心", "审计链、备份库、保险箱、敏感文件扫描（实验）",
+     "独立进程 file_guard.exe --json"),
+]
+dtable(s, 0.62, 1.62, 12.1, ["模块", "功能", "关键实现"], feature_rows,
+       [1.75, 6.15, 3.65], header_h=0.42, row_h=0.50, size=11, bold_first=True)
+text(s, 0.62, 6.18, 12.1, 0.6, [
+    "所有模块共用 SQLite、Logger、ConfigManager 等基础设施；界面通过各自的 Bridge 访问能力域。",
+    "另有查询语法、插件市场、PPT 生成等细节，分别见第 8–15 页。",
+], size=11, color=MUTED, after=0, spacing=1.2)
+footer(s)
 
 # ===========================================================================
 # 5 整体架构
@@ -325,7 +383,7 @@ for title, desc in trades2:
 text(s, 0.62, 6.42, 12.1, 0.32,
      "依赖方向：界面 → 桥接 → 能力域 → 基础设施。每个能力域使用自己的数据库和连接。",
      size=11.5, color=MUTED, after=0, spacing=0.95)
-footer(s, 5)
+footer(s)
 
 # ===========================================================================
 # 6 技术选型与工程结构
@@ -373,7 +431,7 @@ text(s, 6.55, 5.62, 6.17, 0.9, [
     "代码组织：界面、桥接、能力域、基础设施四层，依赖方向从上层到下层。",
     "文档目录：architecture（设计）、devlog（按日期的开发记录）、troubleshooting（问题记录）。",
 ], size=11.3, color=MUTED, after=0, spacing=1.25)
-footer(s, 6)
+footer(s)
 
 # ===========================================================================
 # 7 全局搜索
@@ -411,7 +469,7 @@ for t_, d_ in points:
     text(s, 0.88, y + 0.15, 2.6, 0.32, t_, size=12.5, color=INK, bold=True, after=0, spacing=0.9)
     text(s, 3.35, y + 0.13, 9.1, 0.5, d_, size=11.5, color=MUTED, after=0, spacing=1.05)
     y += 0.88
-footer(s, 7)
+footer(s)
 
 # ===========================================================================
 # 8 文件索引
@@ -451,7 +509,7 @@ card(s, 7.55, 5.96, 5.17, 0.86, fill=WARN_BG, line=WARN_LINE)
 text(s, 7.82, 6.10, 4.75, 0.6,
      "20 万条查询的 3 ms 目标尚未达到；方案（位图预筛与目录字典编码）已设计，未实现。",
      size=11, color=WARN_INK, after=0, spacing=1.15)
-footer(s, 8)
+footer(s)
 
 # ===========================================================================
 # 9 下载管理
@@ -481,7 +539,7 @@ text(s, 0.62, 6.14, 6.05, 0.7, [
 
 picture(s, "downloads.png", 6.95, 1.60, 5.75,
         "最近下载页面（本机暂无下载记录，显示空状态）")
-footer(s, 9)
+footer(s)
 
 # ===========================================================================
 # 10 设备同步
@@ -510,7 +568,7 @@ text(s, 0.62, 6.14, 6.05, 0.7, [
 ], size=11, after=0, spacing=1.2)
 
 picture(s, "sync.png", 6.95, 1.60, 5.75, "设备同步页面：配对入口与连接状态")
-footer(s, 10)
+footer(s)
 
 # ===========================================================================
 # 11 安全中心
@@ -537,7 +595,38 @@ text(s, 6.80, 5.70, 5.7, 1.05, [
     "模块缺失时，界面只读显示，程序仍可正常启动。",
     "策略库（security.db）和文件操作网关尚未实现。",
 ], size=11.3, color=MUTED, after=0, spacing=1.25)
-footer(s, 11)
+footer(s)
+
+# ===========================================================================
+# 工作台与其他页面
+# ===========================================================================
+s = new_slide()
+header(s, "03 · 主要功能", "工作台与其他页面")
+picture(s, "todo.png", 0.62, 1.62, 5.4, "待办页面（当前构建，空状态）")
+work_cards = [
+    ("待办", "完成项自动划去并置底，数据保存在 todo.db。"),
+    ("记事本", "新建、编辑、删除；数据保存在 notes.db。"),
+    ("剪贴板", "监听系统剪贴板，相同内容去重；显示相对时间。"),
+    ("数据看板", "存储容量、下载量、活跃度、文件类型分布。"),
+    ("设置", "主题、热键捕获、开机启动、索引范围、下载规则。"),
+    ("托盘与热键", "Alt+Space 唤起搜索；托盘菜单打开主面板。"),
+]
+for i, (t_, d_) in enumerate(work_cards):
+    col = i % 2
+    row = i // 2
+    x = 6.35 + col * 3.25
+    y = 1.62 + row * 1.35
+    card(s, x, y, 3.0, 1.2)
+    text(s, x + 0.24, y + 0.14, 2.5, 0.3, t_, size=12.5, color=INK, bold=True, after=0, spacing=0.9)
+    text(s, x + 0.24, y + 0.52, 2.52, 0.62, d_, size=11, color=MUTED, after=0, spacing=1.15)
+text(s, 0.62, 5.95, 6.3, 0.6, [
+    "待办与记事本使用独立数据库，重启后保留；剪贴板历史按内容去重。",
+], size=11, color=MUTED, after=0, spacing=1.15)
+text(s, 6.35, 5.72, 6.37, 0.8, [
+    "左侧导航分组固定：工作台（待办、记事本、剪贴板）、效率（最近下载、设备同步、",
+    "数据看板、安全防护、插件市场）。插件页排在列表末尾。",
+], size=11, color=MUTED, after=0, spacing=1.2)
+footer(s)
 
 # ===========================================================================
 # 12 插件系统
@@ -570,7 +659,34 @@ text(s, 0.62, 6.16, 6.05, 0.55, [
 ], size=11.2, after=0, spacing=1.15)
 
 picture(s, "plugins.png", 6.95, 1.60, 5.75, "插件市场页面：已安装、可安装、更新与启停")
-footer(s, 12)
+footer(s)
+
+# ===========================================================================
+# 内置插件一览
+# ===========================================================================
+s = new_slide()
+header(s, "03 · 主要功能", "内置插件一览")
+builtin_rows = [
+    ("文本工具 1.2", "大小写、行处理、URL/Base64/HTML 编解码、命名转换；统计与复制",
+     "commands 扩展点；clipboard 服务"),
+    ("颜色工具 1.2", "HEX/RGB/HSL/HSV/CMYK 互转；配色建议；最近颜色；搜索框输入 #rrggbb",
+     "clipboard 服务；search.providers 扩展点"),
+    ("单位换算 1.1", "长度、重量、温度、数据量、面积、体积、速度、时间 8 类互转；复制结果",
+     "clipboard 服务；设置持久化"),
+    ("番茄钟 1.3", "专注、短休息、长休息循环；今日统计；自定义提示音和音乐",
+     "sound 服务；onDispose 生命周期"),
+    ("大纲转 PPT 1.0", "提纲文本（# 页、## 章节、- 要点）生成封面、章节页和要点页；4 套主题",
+     "pptx 服务（需要 fs.write）"),
+    ("答辩 PPT 1.0", "填写题目、汇报人和结构，生成目录、章节页、要点页和致谢",
+     "pptx 服务（需要 fs.write）"),
+]
+dtable(s, 0.62, 1.62, 12.1, ["插件", "功能", "用到的接口"], builtin_rows,
+       [2.0, 6.2, 3.35], header_h=0.42, row_h=0.66, size=11, bold_first=True)
+text(s, 0.62, 6.18, 12.1, 0.6, [
+    "插件 API 版本为 2。清单用 permissions 声明权限、inject 声明需要的服务；升级时保留 data/ 和启用状态。",
+    "源码在 examples/ 目录，可以用 tools/plugin-pack.ps1 打包后分发；表中为 2026-12-23 的版本。",
+], size=11, color=MUTED, after=0, spacing=1.2)
+footer(s)
 
 # ===========================================================================
 # 13 测试与文档
@@ -600,7 +716,40 @@ for t_, d_ in quality:
 text(s, 0.62, 6.50, 12.1, 0.32,
      "复现：见 README「测试」一节；插件测试需单独构建 tests 目录，运行 assistant_core_tests。",
      size=11, color=MUTED, after=0, spacing=0.95)
-footer(s, 13)
+footer(s)
+
+# ===========================================================================
+# 开发中遇到的问题
+# ===========================================================================
+s = new_slide()
+header(s, "04 · 测试与文档", "开发中遇到的问题")
+problems = [
+    ("索引进入 junction 目录", "QDir::NoSymLinks 挡不住 Windows junction。项目改为自行遍历并检测 junction，对目录做剪枝。",
+     "结果：不再进入链接目录，避免重复索引。"),
+    ("UNC 路径的 stat 卡住界面", "对不可达的共享路径调用一次 QFileInfo::exists，实测耗时 42 秒。共享目录的 stat 和轮询移到工作线程。",
+     "结果：界面不再因为共享路径不可达而卡住。"),
+    ("目录 mtime 用秒不够", "秒级截断会把同一秒内的增删判成没变。改为保存 FILETIME tick（100ns），并加 24 小时闸门。",
+     "结果：同一秒内的改动也能被识别。"),
+    ("任意截断漏文件", "索引曾有 2 万条上限，Documents 和 Downloads 被截掉。去掉上限后实测 31,845 条。",
+     "结果：Documents 和 Downloads 恢复正常索引。"),
+]
+for i, (t_, d_, r_) in enumerate(problems):
+    col = i % 2
+    row = i // 2
+    x = 0.62 + col * 6.08
+    y = 1.62 + row * 2.05
+    card(s, x, y, 5.9, 1.9)
+    text(s, x + 0.28, y + 0.18, 1.0, 0.3, f"0{i + 1}", size=12, color=BLUE, bold=True, after=0,
+         spacing=0.9)
+    text(s, x + 0.86, y + 0.16, 4.8, 0.34, t_, size=12.5, color=INK, bold=True, after=0,
+         spacing=0.9)
+    text(s, x + 0.28, y + 0.68, 5.35, 0.66, d_, size=11.3, color=MUTED, after=0, spacing=1.25)
+    text(s, x + 0.28, y + 1.42, 5.35, 0.3, r_, size=11.3, color=INK, after=0, spacing=1.0)
+text(s, 0.62, 5.95, 12.1, 0.62, [
+    "另外，QML 引擎按文件路径缓存已编译的组件，插件更新后需要重启才能看到新页面；这一点写进了插件文档。",
+    "以上问题和处理过程记录在 docs/devlog 与 docs/troubleshooting 中。",
+], size=11, color=MUTED, after=0, spacing=1.2)
+footer(s)
 
 # ===========================================================================
 # 14 已知限制与后续计划
@@ -643,7 +792,35 @@ for i, (when, what) in enumerate(milestones):
     y += 0.66
 text(s, 6.95, 6.40, 5.8, 0.3, "A5–A8 是文件子系统内部的阶段编号。", size=10.5, color=MUTED,
      after=0, spacing=0.9)
-footer(s, 14)
+footer(s)
+
+# ===========================================================================
+# 附录 · 关键概念
+# ===========================================================================
+s = new_slide()
+header(s, "附录", "关键概念")
+terms = [
+    ("COW 快照", "查询拿一份只读快照；扫描完成后整体替换，查询过程不加锁。"),
+    ("k-way merge", "每个来源先返回自己排序好的前 N 条，再合并取全局前 50 条。"),
+    ("FileId / quickSig / fullSig", "同卷用 FileId；quickSig 取首尾 64 KB 指纹；fullSig 为全量 SHA-256。"),
+    ("三方差集", "对比本地现状、上次基线与对端清单，决定新增、更新或删除。"),
+    ("journal", "下载收件箱的操作记录（intent / done），用于启动时核对与撤销。"),
+    ("PathGuard", "同步前的路径检查，拦截 ..、Windows 保留名和 junction 解引用后的越界。"),
+    ("ASYN v2", "设备同步使用的帧格式，承载列表、获取、上传、删除。"),
+    ("目录 mtime 闸门", "24 小时内目录未变化时跳过再次扫描，减少启动开销。"),
+]
+for col in range(2):
+    x = 0.62 + col * 6.13
+    card(s, x, 1.62, 5.95, 4.55)
+    for i in range(4):
+        t_, d_ = terms[col * 4 + i]
+        y = 1.80 + i * 1.08
+        text(s, x + 0.30, y, 5.35, 0.32, t_, size=12.5, color=INK, bold=True, after=0, spacing=0.9)
+        text(s, x + 0.30, y + 0.38, 5.35, 0.62, d_, size=11.2, color=MUTED, after=0, spacing=1.2)
+text(s, 0.62, 6.36, 12.1, 0.5, [
+    "这些术语在 docs/architecture 与源码注释中都有说明；对应的实现位于 src/core 与 src/database。",
+], size=11, color=MUTED, after=0, spacing=1.15)
+footer(s)
 
 # ===========================================================================
 # 15 结束
